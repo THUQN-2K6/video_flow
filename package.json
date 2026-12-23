@@ -1,0 +1,29 @@
+{
+  "name": "vidflow-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node scripts/dev.mjs",
+    "set-owner": "node scripts/set-owner.mjs",
+    "setup:media": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-media.ps1"
+  },
+  "dependencies": {
+    "@ffprobe-installer/ffprobe": "^2.1.2",
+    "@fontsource/be-vietnam-pro": "^5.2.8",
+    "country-flag-icons": "^1.6.20",
+    "express": "^5.2.1",
+    "ffmpeg-static": "^5.3.0",
+    "geoip-country": "^5.0.202612121227",
+    "lucide": "^1.1.4",
+    "multer": "^2.1.1",
+    "nodemailer": "^10.6.5"
+  },
+  "allowScripts": {
+    "ffmpeg-static@5.3.0": true
+  }
+}

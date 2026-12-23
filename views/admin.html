@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quản trị · VidFlow Studio</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/fonts/400.css">
+  <link rel="stylesheet" href="/assets/fonts/500.css">
+  <link rel="stylesheet" href="/assets/fonts/600.css">
+  <link rel="stylesheet" href="/assets/fonts/700.css">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/assets/icons.js" defer></script>
+  <script type="module" src="/admin.js"></script>
+</head>
+<body>
+  <main class="admin-access" id="admin-access">
+    <div class="panel access-panel">
+      <a class="brand" href="/" aria-label="VidFlow Studio"><span class="brand-mark"><i data-lucide="shield-check"></i></span><span>VidFlow <small>QUẢN TRỊ</small></span></a>
+      <p id="admin-opening" role="status">Đang kiểm tra phiên đăng nhập…</p>
+      <section id="admin-open-error" hidden>
+        <h1>Không vào được khu vực quản trị</h1>
+        <p id="admin-open-message" role="alert"></p>
+        <button type="button" class="button button-primary" id="admin-open-retry">Thử lại</button>
+      </section>
+      <a class="text-button access-back" href="/">Về Studio</a>
+    </div>
+  </main>
+
+  <div id="admin-layout" hidden>
+    <aside class="sidebar admin-sidebar">
+      <a class="brand" href="/admin" aria-label="VidFlow Quản trị"><span class="brand-mark"><i data-lucide="shield-check"></i></span><span>VidFlow <small>QUẢN TRỊ</small></span></a>
+      <nav class="navigation admin-navigation" aria-label="Điều hướng quản trị">
+        <a href="/admin" data-admin-nav="overview" aria-label="Tổng quan"><i data-lucide="layout-dashboard"></i><span>Tổng quan</span></a>
+        <a href="/admin/users" data-admin-nav="users" aria-label="Người dùng"><i data-lucide="users-round"></i><span>Người dùng</span></a>
+        <a href="/admin/jobs" data-admin-nav="jobs" aria-label="Tác vụ video"><i data-lucide="clapperboard"></i><span>Tác vụ video</span></a>
+        <a href="/admin/storage" data-admin-nav="storage" aria-label="Bộ nhớ"><i data-lucide="hard-drive"></i><span>Bộ nhớ</span></a>
+        <a href="/admin/downloads" data-admin-nav="downloads" aria-label="Lượt tải"><i data-lucide="download"></i><span>Lượt tải</span></a>
+        <a href="/admin/audit" data-admin-nav="audit" aria-label="Nhật ký"><i data-lucide="clipboard-list"></i><span>Nhật ký</span></a>
+      </nav>
+    </aside>
+    <div class="workspace">
+      <header class="topbar admin-topbar">
+        <a href="/" class="button button-outline"><i data-lucide="arrow-left"></i>Về Studio</a>
+        <div class="admin-topbar-account">
+          <span id="admin-signed-in"></span>
+          <button type="button" class="button button-outline" data-admin-logout><i data-lucide="log-out"></i>Đăng xuất</button>
+        </div>
+      </header>
+      <main class="content">
+        <header class="page-title admin-heading">
+          <div><h1 id="admin-title" tabindex="-1"></h1><p id="admin-description"></p></div>
+          <div class="admin-heading-actions" id="admin-heading-actions">
+            <button type="button" class="button button-outline" id="refresh-admin"><i data-lucide="refresh-cw"></i>Làm mới</button>
+          </div>
+        </header>
+        <div id="admin-filters"></div>
+        <p class="panel admin-state" id="admin-loading" role="status" hidden>Đang tải dữ liệu…</p>
+        <div class="panel admin-state admin-state-error" id="admin-data-error" hidden>
+          <p class="error-text" id="admin-data-message" role="alert"></p>
+          <button type="button" class="button button-outline" id="admin-data-retry">Thử lại</button>
+        </div>
+        <div id="admin-data" aria-busy="false"></div>
+      </main>
+    </div>
+  </div>
+  <dialog class="auth-dialog admin-editor" id="admin-editor" aria-labelledby="admin-editor-title">
+    <h2 id="admin-editor-title"></h2>
+    <form id="admin-editor-form">
+      <div id="admin-editor-fields"></div>
+      <p class="error-text" id="admin-editor-error" role="alert" hidden></p>
+      <div class="admin-editor-actions">
+        <button type="button" class="button button-outline" id="admin-editor-close">Đóng</button>
+        <button type="submit" class="button button-primary" id="admin-editor-save">Lưu</button>
+      </div>
+    </form>
+  </dialog>
+  <p class="toast" id="admin-notice" role="status" hidden></p>
+</body>
+</html>

@@ -1,0 +1,6 @@
+edge-tts==7.3.1
+faster-whisper==1.2.1
+piper-tts[ja]==1.8.0
+regex==2026.12.6
+sentencepiece==0.2.3
+yt-dlp[default,curl-cffi]==2026.11.23

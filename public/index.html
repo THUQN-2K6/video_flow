@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Lồng tiếng và tạo phụ đề video bằng nhiều ngôn ngữ.">
+  <title>VidFlow Studio — Lồng tiếng đa ngôn ngữ</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/fonts/400.css">
+  <link rel="stylesheet" href="/assets/fonts/500.css">
+  <link rel="stylesheet" href="/assets/fonts/600.css">
+  <link rel="stylesheet" href="/assets/fonts/700.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/assets/icons.js" defer></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#studio" aria-label="VidFlow Studio">
+      <span class="brand-mark"><i data-lucide="audio-lines"></i></span>
+      <span>VidFlow <small>STUDIO</small></span>
+    </a>
+    <nav class="navigation" aria-label="Điều hướng chính">
+      <p class="nav-label">KHÔNG GIAN LÀM VIỆC</p>
+      <a href="#studio" aria-label="Studio lồng tiếng" aria-current="page"><i data-lucide="layers"></i> <span>Studio lồng tiếng</span></a>
+      <a href="#history" aria-label="Lịch sử video"><i data-lucide="history"></i> <span>Lịch sử video</span></a>
+      <a href="#guide" aria-label="Hướng dẫn"><i data-lucide="circle-help"></i> <span>Hướng dẫn</span></a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="device-status"><span class="status-dot" id="engine-dot"></span><strong id="engine-label">Đang kết nối</strong></div>
+      <span>Xử lý trên máy tính</span>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div class="breadcrumb"><span>Không gian làm việc</span><i data-lucide="chevron-right"></i><strong id="page-name">Studio lồng tiếng</strong></div>
+      <div class="account-actions">
+        <button class="button button-outline" id="open-auth" type="button"><i data-lucide="log-in"></i><span>Đăng nhập</span></button>
+        <details class="account-menu" id="account-menu" hidden>
+          <summary><span class="avatar" id="account-initial">V</span><span id="account-name"></span><i data-lucide="chevron-down"></i></summary>
+          <div class="account-popover">
+            <p id="account-email"></p>
+            <p class="account-role" id="account-role"></p>
+            <button class="button button-outline" id="logout" type="button"><i data-lucide="log-out"></i> Đăng xuất</button>
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="setup-banner" id="setup-banner" hidden><i data-lucide="info"></i><span>Cần chạy <code>npm run setup:media</code> để cài mô hình. Sau đó tải lại trang.</span></div>
+      <div id="studio-page">
+        <section class="hero" aria-labelledby="hero-heading">
+          <div class="hero-content">
+            <h1 id="hero-heading">Lồng tiếng video<br><span>bằng ngôn ngữ bạn chọn.</span></h1>
+            <p>Dán liên kết hoặc tải video lên. VidFlow dịch lời thoại, tạo giọng đọc và xuất video kèm phụ đề.</p>
+          </div>
+        </section>
+
+        <div class="studio-grid">
+          <section class="panel source-panel" aria-labelledby="source-heading">
+            <header class="panel-heading">
+              <span class="section-icon"><i data-lucide="film"></i></span>
+              <div><h2 id="source-heading">Tạo video lồng tiếng</h2><p>Chọn nguồn video và tùy chỉnh bản xuất.</p></div>
+            </header>
+            <form id="job-form">
+              <div class="source-tabs mode-tabs" aria-label="Chế độ lồng tiếng">
+                <button type="button" class="source-tab active" id="mode-translate" aria-pressed="true"><i data-lucide="languages"></i> Dịch &amp; lồng tiếng lời gốc</button>
+                <button type="button" class="source-tab" id="mode-voiceover" aria-pressed="false"><i data-lucide="sparkles"></i> AI thuyết minh video không lời</button>
+              </div>
+              <div class="source-tabs" aria-label="Nguồn video">
+                <button type="button" class="source-tab active" id="link-tab" aria-pressed="true"><i data-lucide="link"></i> Liên kết video</button>
+                <button type="button" class="source-tab" id="upload-tab" aria-pressed="false"><i data-lucide="upload"></i> Tải từ máy</button>
+              </div>
+              <div id="link-input-group">
+                <label class="field-label" for="video-url">Liên kết YouTube, TikTok, Facebook hoặc video web ngoài</label>
+                <div class="link-field">
+                  <i data-lucide="link-2"></i>
+                  <input id="video-url" name="url" type="url" inputmode="url" autocomplete="off" placeholder="Dán liên kết video công khai (YouTube, TikTok, FB, link MP4…)">
+                  <button type="button" class="paste-button" id="paste" title="Dán liên kết"><i data-lucide="clipboard"></i><span>Dán</span></button>
+                </div>
+              </div>
+              <div id="upload-input-group" hidden>
+                <span class="field-label" id="upload-label">Tệp video</span>
+                <label class="dropzone" id="dropzone" aria-labelledby="upload-label">
+                  <input id="video-file" type="file" accept=".mp4,.mov,.mkv,.webm,.m4v,.avi">
+                  <i data-lucide="cloud-upload"></i>
+                  <span><strong id="filename">Chọn hoặc kéo thả video</strong><small>MP4, M4V, MOV, MKV, WebM, AVI</small></span>
+                </label>
+              </div>
+
+              <div class="options-grid">
+                <div id="source-language-group">
+                  <label class="field-label" for="source-language">Ngôn ngữ nguồn</label>
+                  <div class="select-wrap"><i data-lucide="languages"></i><select id="source-language" name="sourceLanguage">
+                    <option value="auto">Tự động nhận diện</option>
+                  </select><i data-lucide="chevron-down"></i></div>
+                </div>
+                <div id="story-style-group" hidden>
+                  <label class="field-label" for="story-style">Phong cách thuyết minh</label>
+                  <div class="select-wrap"><i data-lucide="sparkles"></i><select id="story-style">
+                    <option value="storytelling">Kể chuyện / Tâm sự nghề TikTok</option>
+                    <option value="showcase">Giới thiệu quy trình &amp; Thành quả</option>
+                    <option value="review">Review &amp; Trải nghiệm thực tế</option>
+                    <option value="educational">Thuyết minh kiến thức / Hướng dẫn</option>
+                    <option value="humorous">Vui vẻ / Dí dỏm bắt trend</option>
+                  </select><i data-lucide="chevron-down"></i></div>
+                </div>
+                <div>
+                  <label class="field-label" for="target-language">Ngôn ngữ đầu ra</label>
+                  <div class="select-wrap"><i data-lucide="globe"></i><select id="target-language" disabled>
+                    <option value="vi">Tiếng Việt</option>
+                  </select><i data-lucide="chevron-down"></i></div>
+                </div>
+                <div>
+                  <label class="field-label" for="output-voice">Giọng đọc</label>
+                  <div class="voice-select-row">
+                    <div class="select-wrap"><span class="voice-mark" id="voice-mark"><i data-lucide="mic"></i></span><select id="output-voice" disabled>
+                      <option value="">Tự động</option>
+                    </select><i data-lucide="chevron-down"></i></div>
+                    <button type="button" class="button button-outline voice-preview-btn" id="preview-voice" title="Nghe thử lời chào của giọng đọc này" aria-label="Nghe thử giọng đọc" disabled>
+                      <i data-lucide="volume-2"></i><span>Nghe thử</span>
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label class="field-label" for="video-quality">Độ phân giải tối đa</label>
+                  <div class="select-wrap"><i data-lucide="monitor"></i><select id="video-quality" name="quality">
+                    <option value="480">480p</option><option value="720" selected>720p HD</option><option value="1080">1080p Full HD</option>
+                  </select><i data-lucide="chevron-down"></i></div>
+                </div>
+                <div>
+                  <label class="field-label" for="audio-mode">Âm thanh</label>
+                  <div class="select-wrap"><i data-lucide="volume-2"></i><select id="audio-mode" name="audioMode">
+                    <option value="mix">Tự hạ tiếng gốc khi có lời lồng</option><option value="replace">Chỉ giọng lồng tiếng</option>
+                  </select><i data-lucide="chevron-down"></i></div>
+                </div>
+                <div class="duration-option">
+                  <label class="field-label" for="duration-mode">Thời lượng video</label>
+                  <div class="select-wrap"><i data-lucide="clock-3"></i><select id="duration-mode" name="durationMode" aria-describedby="source-limit" disabled></select><i data-lucide="chevron-down"></i></div>
+                </div>
+              </div>
+              <div class="voiceover-box" id="voiceover-panel" hidden>
+                <div class="voiceover-box-header">
+                  <div>
+                    <strong>Trợ lý nội dung thuyết minh AI</strong>
+                    <p>Phù hợp video quay không có tiếng nói (vẽ tranh, làm nghề, nấu ăn, timelapse, review…).</p>
+                  </div>
+                  <button type="button" class="button button-outline button-compact" id="fill-demo-script"><i data-lucide="wand-sparkles"></i><span>Tạo bản mẫu Demo</span></button>
+                </div>
+                <label class="field-label" for="story-prompt">Ý tưởng hoặc bối cảnh video (gợi ý cho AI)</label>
+                <input id="story-prompt" maxlength="600" placeholder="VD: Quá trình vẽ bức tranh tường đồng quê tại Nam Định trong 2 ngày, giọng kể gần gũi">
+                <label class="field-label" for="story-script">Kịch bản dự kiến / Nội dung Demo (để trống nếu muốn AI tự xem hình và viết)</label>
+                <textarea id="story-script" rows="4" maxlength="4000" placeholder="Bấm “Tạo bản mẫu Demo” để xem mẫu gợi ý hoặc tự nhập từng câu thuyết minh (mỗi dòng 1 phân cảnh)…"></textarea>
+                <label class="review-toggle voiceover-polish-toggle">
+                  <input type="checkbox" id="story-ai-polish" checked>
+                  <span>Cho phép AI trau chuốt &amp; căn lời theo khung hình video (bỏ tích để giữ nguyên từng dòng bạn nhập)</span>
+                </label>
+              </div>
+              <div class="narration-options">
+                <label class="review-toggle"><input type="checkbox" id="review-enabled" checked> <span id="review-enabled-label">Duyệt lời dịch trước khi xuất</span></label>
+                <p class="form-note quality-note" id="review-enabled-note">Trong bản duyệt, bạn có thể sửa lời dịch và nghe lại những đoạn AI đánh dấu.</p>
+                <details id="advanced-narration-details">
+                  <summary id="advanced-narration-summary">Chủ đề, thuật ngữ và phụ đề nguồn</summary>
+                  <label class="field-label" for="narration-topic">Chủ đề video</label>
+                  <input id="narration-topic" maxlength="160" placeholder="Dùng tiêu đề video nếu để trống">
+                  <label class="field-label" for="narration-glossary">Thuật ngữ cần giữ nhất quán</label>
+                  <textarea id="narration-glossary" rows="2" maxlength="3500" placeholder="Thuật ngữ nguồn = thuật ngữ đầu ra"></textarea>
+                  <div id="source-captions-group">
+                    <label class="field-label" for="source-captions">Phụ đề nguồn SRT hoặc VTT</label>
+                    <input id="source-captions" type="file" accept=".srt,.vtt">
+                    <p>Chọn ngôn ngữ nguồn khi dùng tệp phụ đề.</p>
+                  </div>
+                </details>
+              </div>
+              <p class="error-text" id="form-error" role="alert" hidden></p>
+              <button type="button" class="button button-outline" id="form-open-review" hidden>Mở video chờ duyệt</button>
+              <div class="form-footer">
+                <span class="form-note"><i data-lucide="hard-drive"></i> <span id="source-limit" aria-live="polite"></span></span>
+                <button type="submit" class="button button-primary" id="submit-job"><i data-lucide="mic"></i><span>Bắt đầu lồng tiếng</span></button>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel result-panel" aria-labelledby="result-heading">
+            <header class="panel-heading">
+              <span class="section-icon"><i data-lucide="scan-line"></i></span>
+              <div><h2 id="result-heading">Kết quả</h2><p>Tiến độ và tệp đầu ra.</p></div>
+            </header>
+            <div class="result-body" id="result-body">
+              <div class="result-empty">
+                <span class="empty-icon"><i data-lucide="clapperboard"></i></span>
+                <h3>Chưa có video</h3>
+                <p>Video lồng tiếng và phụ đề sẽ xuất hiện tại đây.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel recent-panel">
+          <header class="panel-heading">
+            <span class="section-icon"><i data-lucide="history"></i></span>
+            <div><h2>Video gần đây</h2><p>Các tác vụ lồng tiếng của bạn.</p></div>
+            <a class="subtle-link" href="#history">Xem lịch sử</a>
+          </header>
+          <div id="recent-list"></div>
+        </section>
+      </div>
+
+      <section id="history-page" hidden>
+        <header class="page-title"><div><h1>Lịch sử video</h1><p>Xem tác vụ trong 30 ngày và tải tệp kết quả còn hạn.</p></div><a class="button button-primary" href="#studio"><i data-lucide="plus"></i> Tạo video</a></header>
+        <div class="panel simple-panel" id="history-list"></div>
+      </section>
+
+      <section id="guide-page" hidden>
+        <header class="page-title"><div><h1>Hướng dẫn</h1><p>Từ video nguồn đến bản lồng tiếng.</p></div></header>
+        <div class="panel guide-panel">
+          <div><span class="section-icon"><i data-lucide="link"></i></span><div><h2>Chọn nguồn</h2><p>Dán liên kết công khai từ YouTube, TikTok hoặc Facebook (Video, Reel) hoặc chọn tệp MP4, MOV, MKV, WebM hay AVI từ máy. Video cần có lời thoại và nằm trong giới hạn hiển thị ở Studio.</p></div></div>
+          <div><span class="section-icon"><i data-lucide="languages"></i></span><div><h2>Chọn ngôn ngữ và giọng đọc</h2><p>Ngôn ngữ đầu ra dùng cho cả giọng đọc và phụ đề. Bản duyệt cho phép sửa lời dẫn và chỉnh cách đọc tên riêng. Một số ngôn ngữ có nhiều lựa chọn giọng hoặc vùng miền.</p></div></div>
+          <div><span class="section-icon"><i data-lucide="download"></i></span><div><h2>Tải kết quả</h2><p>Tích Có phụ đề trước khi tải MP4 để gắn phụ đề vàng vào hình. Bạn cũng có thể tải SRT riêng.</p></div></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog class="auth-dialog" id="auth-dialog" aria-labelledby="auth-title">
+    <div class="dialog-header"><span class="brand-mark"><i data-lucide="audio-lines"></i></span><button class="icon-button" type="button" id="close-auth" aria-label="Đóng"><i data-lucide="x"></i></button></div>
+    <h2 id="auth-title">Đăng nhập</h2>
+    <p id="auth-description">Truy cập lịch sử và video lồng tiếng của bạn.</p>
+    <form id="auth-form">
+      <div id="name-field" hidden><label for="auth-name">Họ và tên</label><input id="auth-name" name="name" autocomplete="name" minlength="2" maxlength="64" required disabled></div>
+      <div id="email-field"><label for="auth-email">Email</label><input required type="email" id="auth-email" name="email" autocomplete="username" maxlength="254"></div>
+      <div id="password-field">
+        <label for="auth-password" id="auth-password-label">Mật khẩu</label>
+        <div class="password-field">
+          <input required type="password" id="auth-password" name="password" autocomplete="current-password" maxlength="128">
+          <button type="button" class="password-toggle" id="auth-password-toggle" aria-controls="auth-password" aria-pressed="false" aria-label="Hiện mật khẩu" title="Hiện mật khẩu">
+            <i data-lucide="eye" class="password-hidden-icon" aria-hidden="true"></i><i data-lucide="eye-off" class="password-visible-icon" aria-hidden="true"></i>
+          </button>
+        </div>
+      </div>
+      <div id="confirm-field" hidden>
+        <label for="auth-confirm">Nhập lại mật khẩu mới</label>
+        <div class="password-field">
+          <input required disabled type="password" id="auth-confirm" autocomplete="new-password" minlength="8" maxlength="128">
+          <button type="button" class="password-toggle" id="auth-confirm-toggle" aria-controls="auth-confirm" aria-pressed="false" aria-label="Hiện mật khẩu xác nhận" title="Hiện mật khẩu">
+            <i data-lucide="eye" class="password-hidden-icon" aria-hidden="true"></i><i data-lucide="eye-off" class="password-visible-icon" aria-hidden="true"></i>
+          </button>
+        </div>
+      </div>
+      <p class="error-text" id="auth-error" role="alert" hidden></p>
+      <p class="auth-message" id="auth-message" role="status" hidden></p>
+      <button type="submit" class="button button-primary" id="auth-submit">Đăng nhập</button>
+    </form>
+    <button type="button" class="text-button auth-recovery" id="forgot-auth">Quên mật khẩu?</button>
+    <div class="auth-switch"><span id="switch-prompt">Bạn chưa có tài khoản?</span> <button type="button" class="text-button" id="switch-auth">Đăng ký</button></div>
+  </dialog>
+  <dialog class="review-dialog" id="review-dialog" aria-labelledby="review-title">
+    <header class="review-header">
+      <div><h2 id="review-title">Duyệt lời dẫn</h2><p id="review-topic"></p><p id="review-translation" hidden></p><p id="review-proofreading" hidden></p></div>
+      <button class="icon-button" type="button" id="close-review" aria-label="Đóng"><i data-lucide="x"></i></button>
+    </header>
+    <div class="review-grid">
+      <div class="review-aside">
+        <video id="review-preview" controls preload="metadata" playsinline aria-label="Video nguồn"></video>
+        <p id="review-help">Bấm vào mốc thời gian để nghe tiếng gốc. Cách đọc chỉ dùng cho giọng lồng tiếng.</p>
+        <p id="review-coverage" role="status" hidden></p>
+        <label class="review-field" id="review-gap-option" hidden>
+          Các khoảng chưa có lời lồng
+          <select id="review-gap-action">
+            <option value="">Chọn cách xử lý</option>
+            <option value="keep-source">Giữ tiếng gốc ở các khoảng này</option>
+            <option value="skip">Đã nghe và muốn bỏ qua</option>
+          </select>
+        </label>
+        <div id="review-demo-tools" class="review-demo-tools" hidden>
+          <label class="review-field">
+            Đổi bản nội dung mẫu Demo
+            <select id="review-demo-select"></select>
+          </label>
+          <div class="review-demo-actions">
+            <button type="button" class="button button-outline button-compact" id="review-apply-demo">Áp dụng mẫu này</button>
+            <button type="button" class="button button-outline button-compact" id="review-add-row">Thêm phân đoạn</button>
+          </div>
+        </div>
+        <label class="review-toggle" id="review-filter-label" hidden><input id="review-filter" type="checkbox"> Chỉ hiện đoạn cần đối chiếu</label>
+        <label class="button button-outline review-import">Nhập bản duyệt JSON<input id="review-import" type="file" accept=".json"></label>
+      </div>
+      <div id="review-rows" class="review-rows"></div>
+    </div>
+    <p class="error-text" id="review-error" role="alert" hidden></p>
+    <footer class="review-footer">
+      <div class="review-pages"><button type="button" id="review-prev" class="button button-outline">Trước</button><span id="review-page"></span><button type="button" id="review-next" class="button button-outline">Sau</button></div>
+      <button type="button" class="button button-primary" id="review-approve"><i data-lucide="check"></i> Duyệt và xuất MP4</button>
+    </footer>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
