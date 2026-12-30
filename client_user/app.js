@@ -70,6 +70,7 @@ let user = null;
 let ready = false;
 let outputLanguages = new Map();
 let durationModes;
+let retentionHours;
 let downloadOptions = false;
 let jobs = [];
 let page = 'studio';
@@ -277,15 +278,18 @@ function updateAdminLink(path) {
   refreshIcons();
 }
 
-function updateSession(account, modes) {
+function updateSession(account, modes, nextRetentionHours) {
   if (user?.id !== account?.id) {
     jobs = [];
     currentJobId = undefined;
   }
   user = account;
   updateAdminLink(user?.adminPath);
-  if (modes) applyDurationModes(modes);
-  else if (!user && durationModes) applyDurationModes({ standard: durationModes.standard });
+  if (modes && Object.keys(modes).length) applyDurationModes(modes, nextRetentionHours);
+  else if (!user && durationModes) {
+    const firstKey = Object.keys(durationModes)[0];
+    if (firstKey) applyDurationModes({ [firstKey]: durationModes[firstKey] }, 2);
+  }
   $('open-auth').hidden = Boolean(user);
   $('account-menu').hidden = !user;
   $('account-menu').open = false;
@@ -419,32 +423,59 @@ function selectFile(file) {
   metadata.src = url;
 }
 
+function formatRetentionText(hours) {
+  if (!Number.isFinite(hours) || hours <= 0) return '';
+  return hours >= 24 && hours % 24 === 0 ? `${hours / 24} ngày` : `${hours} giờ`;
+}
+
+function formatMegabytesText(megabytes) {
+  if (megabytes >= 1024 && megabytes % 1024 === 0) return `${megabytes / 1024} GiB`;
+  if (megabytes >= 1024 && megabytes % 256 === 0) {
+    return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(megabytes / 1024)} GiB`;
+  }
+  return `${new Intl.NumberFormat('vi-VN').format(megabytes)} MiB`;
+}
+
+function fallbackModeLabel(info) {
+  if (info.minutes == null) return 'Không giới hạn thời lượng';
+  if (info.minutes >= 60 && info.minutes % 60 === 0) return `Tối đa ${info.minutes / 60} tiếng`;
+  if (info.minutes > 60) return `Tối đa ${Math.floor(info.minutes / 60)} tiếng ${info.minutes % 60} phút`;
+  return `Tối đa ${info.minutes} phút`;
+}
+
 function updateSourceLimit() {
-  const { megabytes } = durationModes[$('duration-mode').value];
-  const size = megabytes % 1024 === 0 ? `${megabytes / 1024} GiB` : `${megabytes} MiB`;
-  $('source-limit').textContent = `Tệp nguồn tối đa ${size}`;
+  const current = durationModes?.[$('duration-mode').value];
+  if (!current) return;
+  const size = formatMegabytesText(current.megabytes);
+  const hold = user && retentionHours ? ` · Giữ tệp tải ${formatRetentionText(retentionHours)}` : '';
+  $('source-limit').textContent = `Tệp nguồn tối đa ${size}${hold}`;
 }
 
 function uploadLimitError() {
   const mode = durationModes?.[$('duration-mode').value];
   if (!selectedFile || !mode) return '';
-  if (selectedFile.size > mode.megabytes * 1024 * 1024) return `Video vượt quá ${mode.megabytes} MiB.`;
+  if (selectedFile.size > mode.megabytes * 1024 * 1024) {
+    return `Video vượt quá ${formatMegabytesText(mode.megabytes)}.`;
+  }
   if (mode.minutes != null && selectedDuration > mode.minutes * 60 + .25) {
-    return `Video dài ${videoTime(Math.ceil(selectedDuration))}. Mức đã chọn cho phép tối đa ${mode.minutes} phút.`;
+    return `Video dài ${videoTime(Math.ceil(selectedDuration))}. Mốc đã chọn (${mode.label || fallbackModeLabel(mode)}) cho phép tối đa ${mode.minutes} phút.`;
   }
   return '';
 }
 
-function applyDurationModes(modes) {
+function applyDurationModes(modes, nextRetentionHours = retentionHours) {
+  if (!modes || !Object.keys(modes).length) return;
   durationModes = modes;
+  retentionHours = nextRetentionHours;
   const select = $('duration-mode');
   const previous = select.value;
-  const modeLabels = { 'two-hours': 'Tối đa 2 tiếng', unlimited: 'Không giới hạn thời lượng' };
-  select.replaceChildren(...Object.entries(modes).map(([mode, { minutes }]) =>
-    new Option(modeLabels[mode] ?? `Tối đa ${minutes} phút`, mode)));
-  select.value = Object.hasOwn(modes, previous) ? previous : 'standard';
+  select.replaceChildren(...Object.entries(modes).map(([mode, info]) =>
+    new Option(info.label || fallbackModeLabel(info), mode)));
+  const keys = Object.keys(modes);
+  select.value = Object.hasOwn(modes, previous) ? previous : keys[0];
   select.disabled = false;
   updateSourceLimit();
+  if (source === 'upload' && selectedFile) setError('form-error', uploadLimitError());
 }
 
 function route() {
@@ -789,9 +820,12 @@ async function refreshJobs() {
   const userId = user.id;
   refreshPending = true;
   try {
-    const { jobs: updated, adminPath } = await api('/jobs');
+    const { jobs: updated, adminPath, durationModes: nextModes, retentionHours: nextRetention } = await api('/jobs');
     if (user?.id !== userId) return;
     updateAdminLink(adminPath);
+    if (nextModes && (JSON.stringify(nextModes) !== JSON.stringify(durationModes) || nextRetention !== retentionHours)) {
+      applyDurationModes(nextModes, nextRetention);
+    }
     if (JSON.stringify(updated) !== JSON.stringify(jobs)) {
       jobs = updated;
       renderWorkspace();
@@ -1270,7 +1304,7 @@ $('auth-form').addEventListener('submit', async (event) => {
       return;
     }
     const resume = resumeSubmission;
-    updateSession(result.user, result.durationModes);
+    updateSession(result.user, result.durationModes, result.retentionHours);
     $('auth-dialog').close();
     $('auth-password').value = '';
     route();
@@ -1286,11 +1320,29 @@ $('auth-form').addEventListener('submit', async (event) => {
 $('logout').addEventListener('click', async () => {
   try {
     await api('/logout', { method: 'POST' });
-    updateSession(null);
+    const session = await api('/session').catch(() => null);
+    updateSession(null, session?.limits?.durationModes, session?.limits?.retentionHours);
     route();
     toast('Đã đăng xuất.');
   } catch (error) { toast(error.message); }
 });
+
+async function syncLiveSessionLimits() {
+  if (document.visibilityState === 'hidden') return;
+  try {
+    const session = await api('/session');
+    if ((session.user?.id ?? null) === (user?.id ?? null)) {
+      const nextModes = session.limits?.durationModes;
+      const nextRetention = session.limits?.retentionHours;
+      if (nextModes && (JSON.stringify(nextModes) !== JSON.stringify(durationModes) || nextRetention !== retentionHours)) {
+        applyDurationModes(nextModes, nextRetention);
+      }
+    }
+  } catch { /* Ignore background sync errors */ }
+}
+
+window.addEventListener('focus', () => { void syncLiveSessionLimits(); });
+document.addEventListener('visibilitychange', () => { void syncLiveSessionLimits(); });
 window.addEventListener('hashchange', route);
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
 
@@ -1315,7 +1367,7 @@ async function init() {
     $('engine-dot').classList.toggle('ready', ready);
     $('engine-label').textContent = ready ? 'Studio sẵn sàng' : 'Cần cài mô hình';
     $('setup-banner').hidden = ready;
-    updateSession(session.user, session.limits.durationModes);
+    updateSession(session.user, session.limits.durationModes, session.limits.retentionHours);
   } catch {
     $('engine-label').textContent = 'Mất kết nối';
     toast('Không kết nối được với VidFlow Studio. Hãy tải lại trang.');

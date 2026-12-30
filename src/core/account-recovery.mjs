@@ -9,7 +9,7 @@ const resetMessage = 'Nếu email đã được đăng ký, bạn sẽ nhận đ
 const invalidLink = 'Liên kết đặt lại mật khẩu không hợp lệ, đã hết hạn hoặc đã dùng. Hãy yêu cầu liên kết mới.';
 
 function resetMailer(readEmail, origin) {
-  const file = new URL('./.env', import.meta.url);
+  const file = new URL('../../.env', import.meta.url);
   const env = existsSync(file) ? parseEnv(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {};
   const setting = (key) => (process.env[`VIDFLOW_SMTP_${key}`] ?? env[`VIDFLOW_SMTP_${key}`] ?? '').trim();
   const host = setting('HOST') || 'smtp.gmail.com';

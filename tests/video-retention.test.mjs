@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { hour } from '../media-policy.mjs';
+import { hour } from '../src/media/media-policy.mjs';
 
 test('video access, upload reservations, expiry, and restart cleanup', { timeout: 25_000 }, async (t) => {
   const temporary = resolve(tmpdir());
@@ -93,11 +93,17 @@ test('video access, upload reservations, expiry, and restart cleanup', { timeout
   const other = account('user', 'other');
   const admin = account('admin', 'admin');
   const owner = account('owner', 'owner');
-  for (const [member, expected] of [[regular, ['standard']], [admin, ['standard', 'two-hours', 'unlimited']],
-    [owner, ['standard', 'two-hours', 'unlimited']]]) {
+  for (const [member, expected] of [
+    [regular, ['standard']],
+    [admin, ['standard', 'one-hour', 'two-hours', 'unlimited']],
+    [owner, ['standard', 'one-hour', 'two-hours', 'unlimited']],
+  ]) {
     const session = await (await api('/session', member)).json();
     assert.deepEqual(Object.keys(session.limits.durationModes), expected);
-    if (member !== regular) assert.equal(session.limits.durationModes.unlimited.minutes, null);
+    if (member !== regular) {
+      assert.equal(session.limits.durationModes['one-hour'].minutes, 60);
+      assert.equal(session.limits.durationModes.unlimited.minutes, null);
+    }
   }
   const submitLink = (member, durationMode = 'standard') => api('/jobs', member, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -231,4 +237,101 @@ test('video access, upload reservations, expiry, and restart cleanup', { timeout
   assert.equal((await api(`${earlierAdminOutput.path}/files/mp4`, regular)).status, 410);
   await changeRole('admin');
   assert.equal((await api(`${earlierAdminOutput.path}/files/mp4`, regular)).status, 410);
+  await changeRole('user');
+
+  // Owner controls Studio milestones (add/edit/toggle/delete/reset), role retention, and per-email overrides
+  assert.equal((await api('/admin/limits', admin)).status, 200);
+  assert.equal((await api('/admin/limits/milestones', admin, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ minutes: 45, sizeValue: '600', sizeUnit: 'MiB', scope: 'all' }),
+  })).status, 403);
+  assert.equal((await api('/admin/limits/roles/user', admin, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ retentionHours: 6 }),
+  })).status, 403);
+  assert.equal((await api('/admin/limits/email', admin, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'regular@example.test', accessMode: 'all', retentionHours: 12 }),
+  })).status, 403);
+
+  // Guardrail: cannot disable the sole active milestone for regular users
+  assert.equal((await api('/admin/limits/milestones/standard', owner, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  })).status, 409);
+
+  // Add a new 45-minute (600 MiB) milestone visible to all users in Studio
+  const createdMilestoneRes = await api('/admin/limits/milestones', owner, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ minutes: 45, sizeValue: '600', sizeUnit: 'MiB', scope: 'all', label: '' }),
+  });
+  assert.equal(createdMilestoneRes.status, 201);
+  const customMilestone = (await createdMilestoneRes.json()).milestone;
+  assert.equal(customMilestone.label, 'Tối đa 45 phút');
+  assert.equal(customMilestone.megabytes, 600);
+
+  const regularWithNewTier = await (await api('/session', regular)).json();
+  assert.deepEqual(Object.keys(regularWithNewTier.limits.durationModes), ['standard', customMilestone.key]);
+  assert.equal(regularWithNewTier.limits.durationModes[customMilestone.key].megabytes, 600);
+
+  // Edit standard milestone label & file size limit (300 MiB -> 512 MiB)
+  const editedStandard = await api('/admin/limits/milestones/standard', owner, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label: 'Gói cơ bản 40 phút', minutes: 40, sizeValue: '0.5', sizeUnit: 'GiB' }),
+  });
+  assert.equal(editedStandard.status, 200);
+  const guestSession = await (await api('/session')).json();
+  assert.equal(guestSession.limits.durationModes.standard.label, 'Gói cơ bản 40 phút');
+  assert.equal(guestSession.limits.durationModes.standard.megabytes, 512);
+  assert.equal(guestSession.limits.durationModes.standard.minutes, 40);
+
+  // Toggle off and then delete the custom milestone
+  assert.equal((await api(`/admin/limits/milestones/${customMilestone.key}`, owner, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  })).status, 200);
+  assert.deepEqual(Object.keys((await (await api('/session', regular)).json()).limits.durationModes), ['standard']);
+  assert.equal((await api(`/admin/limits/milestones/${customMilestone.key}`, owner, { method: 'DELETE' })).status, 204);
+
+  // Per-email specific milestone selection + custom download retention
+  const emailGrant = await api('/admin/limits/email', owner, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'regular@example.test',
+      accessMode: 'custom',
+      modes: ['standard', 'two-hours'],
+      retentionHours: 12,
+    }),
+  });
+  assert.equal(emailGrant.status, 200);
+  const grantedSession = await (await api('/session', regular)).json();
+  assert.deepEqual(Object.keys(grantedSession.limits.durationModes), ['standard', 'two-hours']);
+  assert.equal(grantedSession.limits.retentionHours, 12);
+  assert.equal((await (await api(ordinaryClip.path, regular)).json()).job.filesExpiresAt, finishedAt + 12 * hour);
+  assert.equal((await submitLink(regular, 'one-hour')).status, 403);
+  assert.equal((await submitLink(regular, 'unlimited')).status, 403);
+  assert.equal((await submitLink(regular, 'two-hours')).status, 507);
+
+  // Update role default retention hours and reset per-user override
+  const roleUpdate = await api('/admin/limits/roles/user', owner, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ retentionHours: 6 }),
+  });
+  assert.equal(roleUpdate.status, 200);
+  assert.equal((await (await api(ordinaryClip.path, regular)).json()).job.filesExpiresAt, finishedAt + 12 * hour);
+  assert.equal((await (await api('/session', other)).json()).limits.retentionHours, 6);
+
+  const resetOverride = await api(`/admin/users/${regular.id}/limits`, owner, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accessMode: 'role', retentionHours: '' }),
+  });
+  assert.equal(resetOverride.status, 200);
+  assert.equal((await (await api(ordinaryClip.path, regular)).json()).job.filesExpiresAt, finishedAt + 6 * hour);
+  const limitsSnapshot = await (await api('/admin/limits', owner)).json();
+  assert.equal(limitsSnapshot.overrides.length, 0);
+
+  // Reset milestones back to the 4 factory defaults
+  const resetMilestones = await api('/admin/limits/milestones/reset', owner, { method: 'POST' });
+  assert.equal(resetMilestones.status, 200);
+  assert.equal((await (await api('/session')).json()).limits.durationModes.standard.megabytes, 300);
 });

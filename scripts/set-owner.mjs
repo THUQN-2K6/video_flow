@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { auditMutation, ensureAdminAudit } from '../admin-audit.mjs';
+import { auditMutation, ensureAdminAudit } from '../src/admin/admin-audit.mjs';
 
 const email = process.argv[2]?.trim().toLowerCase();
 const path = resolve(process.env.VIDFLOW_DATA_DIR || '.data', 'studio.sqlite');

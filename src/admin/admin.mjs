@@ -3,13 +3,16 @@ import { countries as flagCountries } from 'country-flag-icons';
 import { auditMutation, recordAdminAudit } from './admin-audit.mjs';
 import { downloadFormats, isCountryCode } from './admin-activity.mjs';
 import { registerAdminStorage } from './admin-storage.mjs';
-import { canRetryJob, mediaReady } from './media.mjs';
+import { canRetryJob, mediaReady } from '../media/media.mjs';
+import { defaultRoleRetention, isValidRetentionHours, maxMilestoneMegabytes,
+  maxMilestoneMinutes, maxRetentionHours, milestoneScopes } from '../media/media-policy.mjs';
 
 const pageSize = 20;
 const jobStatuses = ['queued', 'running', 'review', 'done', 'failed', 'cancelling', 'cancelled', 'deleting'];
 const roles = ['user', 'admin', 'owner'];
 const accountStates = ['active', 'locked', 'archived'];
-const userColumns = 'id, name, email, role, created_at, account_state, country_code, country_seen_at, country_override';
+const milestoneKeyPattern = /^[a-z0-9_-]{1,48}$/;
+const userColumns = 'id, name, email, role, created_at, account_state, country_code, country_seen_at, country_override, duration_modes_override, retention_hours_override';
 const effectiveCountry = 'coalesce(country_override, country_code)';
 const countryChoices = flagCountries.filter(isCountryCode);
 const recordId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -38,9 +41,17 @@ function searchText(value) {
   return typeof value === 'string' ? value.trim().slice(0, 120) : '';
 }
 
-function userRow({ id, name, email, role, created_at, account_state, country_code, country_seen_at, country_override }) {
-  return { id, name, email, role, createdAt: created_at, state: account_state,
-    country: country_override ?? country_code, countryOverride: country_override ?? null, countrySeenAt: country_seen_at };
+function formatUserRow(account, policy) {
+  const { id, name, email, role, created_at, account_state, country_code, country_seen_at, country_override } = account;
+  return {
+    id, name, email, role, createdAt: created_at, state: account_state,
+    country: country_override ?? country_code, countryOverride: country_override ?? null, countrySeenAt: country_seen_at,
+    modesOverride: policy.modesOverride,
+    retentionHoursOverride: policy.retentionHoursOverride,
+    effectiveModes: Object.entries(policy.durationModes).map(([key, info]) => ({ key, label: info.label, minutes: info.minutes, megabytes: info.megabytes })),
+    effectiveRetentionHours: policy.retentionHours,
+    hasCustomLimits: policy.hasCustomLimits,
+  };
 }
 
 function jobRow(job) {
@@ -65,8 +76,8 @@ const jobSelect = `
   FROM jobs j JOIN users u ON u.id = j.user_id
 `;
 
-export function createAdminRouter({ db, requireLogin, RequestError, drain, readName, readNewAccount, createAccount,
-  cancelJob, deleteJob, retryBudget, storage }) {
+export function createAdminRouter({ db, requireLogin, RequestError, drain, readName, readEmail, readNewAccount, createAccount,
+  cancelJob, deleteJob, retryBudget, mediaPolicies, storage }) {
   const router = express.Router();
   const readJson = express.json({ limit: '8kb' });
   db.function('admin_fold', { deterministic: true }, (value) => value.normalize('NFD').toLocaleLowerCase('vi')
@@ -75,9 +86,113 @@ export function createAdminRouter({ db, requireLogin, RequestError, drain, readN
   const searchAccount = (columns) => columns.map((column) => `instr(admin_fold(${column}), admin_fold(?)) > 0`).join(' OR ');
   const jobsByStatus = db.prepare('SELECT status, count(*) AS total FROM jobs WHERE user_id = ? GROUP BY status');
   const lookupUser = db.prepare(`SELECT ${userColumns} FROM users WHERE id = ?`);
+  const lookupUserByEmail = db.prepare(`SELECT ${userColumns} FROM users WHERE registration_email(email) = registration_email(?)`);
   const lookupJob = db.prepare(`${jobSelect} WHERE j.id = ?`);
   const revokeSessions = db.prepare('DELETE FROM sessions WHERE user_id = ?');
   const revokeResets = db.prepare('DELETE FROM password_resets WHERE user_id = ?');
+  const userRow = (account, preloaded = null) =>
+    formatUserRow(account, mediaPolicies.effectivePolicy(account, preloaded));
+
+  function parseRetentionHours(raw, allowEmpty) {
+    if (allowEmpty && (raw === undefined || raw === null || raw === '')) return null;
+    const text = typeof raw === 'number' && Number.isInteger(raw) ? String(raw)
+      : typeof raw === 'string' ? raw.trim() : '';
+    const value = /^\d{1,4}$/.test(text) ? Number(text) : NaN;
+    if (!isValidRetentionHours(value)) {
+      throw new RequestError(400, `Thời gian giữ tệp tải về cần là số nguyên từ 1 đến ${maxRetentionHours} giờ (30 ngày).`);
+    }
+    return value;
+  }
+
+  function parseUserModesOverride(body) {
+    const accessMode = body?.accessMode;
+    const rawModes = body?.modes;
+    if (accessMode === 'role' || (accessMode === undefined && (rawModes === undefined || rawModes === null || rawModes === ''))) {
+      return null;
+    }
+    if (accessMode === 'all' || rawModes === '*') return '*';
+    const list = Array.isArray(rawModes) ? rawModes
+      : typeof rawModes === 'string' && rawModes.trim() ? [rawModes.trim()] : [];
+    const available = new Set(mediaPolicies.listMilestones().map((item) => item.key));
+    const cleaned = [...new Set(list.filter((key) => typeof key === 'string' && available.has(key)))];
+    if (!cleaned.length) {
+      throw new RequestError(400, 'Hãy tích chọn ít nhất 1 mốc thời lượng hợp lệ, hoặc chọn Theo cấu hình chung.');
+    }
+    return mediaPolicies.serializeModesOverride(cleaned);
+  }
+
+  function parseMilestoneMinutes(body, partial = false) {
+    const unlimitedFlag = body?.unlimited;
+    const hasMinutes = body?.minutes !== undefined;
+    if (partial && unlimitedFlag === undefined && !hasMinutes) return undefined;
+    const isUnlimited = unlimitedFlag === true || unlimitedFlag === '1' || unlimitedFlag === 'true'
+      || unlimitedFlag === 'unlimited' || body?.minutes === null;
+    if (isUnlimited) return null;
+    const text = typeof body?.minutes === 'number' && Number.isInteger(body.minutes) ? String(body.minutes)
+      : typeof body?.minutes === 'string' ? body.minutes.trim() : '';
+    const minutes = /^\d{1,4}$/.test(text) ? Number(text) : NaN;
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > maxMilestoneMinutes) {
+      throw new RequestError(400, `Thời lượng tối đa cần từ 1 đến ${maxMilestoneMinutes} phút (24 tiếng), hoặc chọn Không giới hạn.`);
+    }
+    return minutes;
+  }
+
+  function parseMilestoneMegabytes(body, partial = false) {
+    const hasDirect = body?.megabytes !== undefined;
+    const hasSized = body?.sizeValue !== undefined;
+    if (partial && !hasDirect && !hasSized) return undefined;
+    let megabytes;
+    if (hasSized && !hasDirect) {
+      const unit = body?.sizeUnit === 'GiB' ? 'GiB' : 'MiB';
+      const raw = typeof body.sizeValue === 'number' ? body.sizeValue
+        : typeof body.sizeValue === 'string' ? Number(body.sizeValue.trim().replace(',', '.')) : NaN;
+      if (!Number.isFinite(raw) || raw <= 0) {
+        throw new RequestError(400, 'Hãy nhập dung lượng tệp nguồn tối đa hợp lệ.');
+      }
+      megabytes = Math.round(unit === 'GiB' ? raw * 1024 : raw);
+    } else {
+      const raw = typeof body?.megabytes === 'number' ? body.megabytes
+        : typeof body?.megabytes === 'string' ? Number(body.megabytes.trim()) : NaN;
+      megabytes = Number.isInteger(raw) ? raw : NaN;
+    }
+    if (!Number.isInteger(megabytes) || megabytes < 10 || megabytes > maxMilestoneMegabytes) {
+      throw new RequestError(400, `Dung lượng tệp nguồn tối đa cần từ 10 MiB đến ${maxMilestoneMegabytes / 1024} GiB.`);
+    }
+    return megabytes;
+  }
+
+  function parseMilestonePayload(body, partial = false) {
+    const payload = {};
+    const minutes = parseMilestoneMinutes(body, partial);
+    if (minutes !== undefined) payload.minutes = minutes;
+    const megabytes = parseMilestoneMegabytes(body, partial);
+    if (megabytes !== undefined) payload.megabytes = megabytes;
+    if (body?.label !== undefined || !partial) {
+      const label = typeof body?.label === 'string' ? body.label.trim() : '';
+      if (label.length > 64 || /\p{Cc}/u.test(label)) {
+        throw new RequestError(400, 'Tên hiển thị mốc thời lượng tối đa 64 ký tự.');
+      }
+      payload.label = label;
+    }
+    if (body?.scope !== undefined || !partial) {
+      const scope = body?.scope ?? 'all';
+      if (!milestoneScopes.includes(scope)) throw new RequestError(400, 'Phạm vi hiển thị mốc thời lượng không hợp lệ.');
+      payload.scope = scope;
+    }
+    if (body?.enabled !== undefined || !partial) {
+      const rawEnabled = body?.enabled;
+      payload.enabled = rawEnabled === undefined ? true
+        : rawEnabled === true || rawEnabled === 1 || rawEnabled === '1' || rawEnabled === 'true';
+    }
+    if (body?.sortOrder !== undefined && body?.sortOrder !== '') {
+      const rawOrder = typeof body.sortOrder === 'number' ? body.sortOrder : Number(String(body.sortOrder).trim());
+      if (!Number.isInteger(rawOrder) || rawOrder < 1 || rawOrder > 999) {
+        throw new RequestError(400, 'Thứ tự hiển thị cần là số nguyên từ 1 đến 999.');
+      }
+      payload.sortOrder = rawOrder;
+    }
+    return payload;
+  }
 
   function requireOwner(user) {
     if (user.role !== 'owner') throw new RequestError(403, 'Chỉ Chủ admin mới có thể thực hiện thao tác này.');
@@ -173,7 +288,8 @@ export function createAdminRouter({ db, requireLogin, RequestError, drain, readN
     `).all(...filters, pageSize, (pagination.page - 1) * pageSize);
     const countries = db.prepare(`SELECT DISTINCT ${effectiveCountry} AS code FROM users WHERE ${effectiveCountry} IS NOT NULL`)
       .all().map(({ code }) => code);
-    res.json({ users: users.map(userRow), countries, pagination });
+    const preloaded = { milestones: mediaPolicies.listMilestones(), retentions: mediaPolicies.roleRetentions() };
+    res.json({ users: users.map((entry) => userRow(entry, preloaded)), countries, pagination });
   });
 
   router.post('/users', readJson, async (req, res) => {
@@ -187,8 +303,14 @@ export function createAdminRouter({ db, requireLogin, RequestError, drain, readN
   router.get('/users/:id', (req, res) => {
     const user = lookupUser.get(req.params.id);
     if (!user) throw new RequestError(404, 'Không tìm thấy tài khoản.');
-    res.json({ user: userRow(user), counts: countsByStatus(jobsByStatus.all(user.id)),
-      countryChoices: req.user.role === 'owner' ? countryChoices : undefined });
+    const milestones = mediaPolicies.listMilestones();
+    const retentions = mediaPolicies.roleRetentions();
+    res.json({
+      user: userRow(user, { milestones, retentions }),
+      milestones,
+      counts: countsByStatus(jobsByStatus.all(user.id)),
+      countryChoices: req.user.role === 'owner' ? countryChoices : undefined,
+    });
   });
 
   router.patch('/users/:id/role', readJson, (req, res) => {
@@ -216,6 +338,125 @@ export function createAdminRouter({ db, requireLogin, RequestError, drain, readN
       if (country !== '' && !isCountryCode(country)) throw new RequestError(400, 'Mã quốc gia không hợp lệ.');
       return db.prepare(`UPDATE users SET country_override = ? WHERE id = ? RETURNING ${userColumns}`)
         .get(country || null, account.id);
+    });
+    res.json({ user: userRow(user) });
+  });
+
+  router.patch('/users/:id/limits', readJson, (req, res) => {
+    const user = userMutation(req, 'set_user_limits', (account) => {
+      const modesOverride = parseUserModesOverride(req.body);
+      const retentionHours = parseRetentionHours(req.body?.retentionHours, true);
+      const updated = db.prepare(`
+        UPDATE users SET duration_modes_override = ?, retention_hours_override = ?
+        WHERE id = ? RETURNING ${userColumns}
+      `).get(modesOverride, retentionHours, account.id);
+      mediaPolicies.refreshActiveDeadlines({ userId: account.id });
+      return updated;
+    });
+    res.json({ user: userRow(user) });
+  });
+
+  router.get('/limits', (req, res) => {
+    const q = searchText(req.query.q);
+    const where = `WHERE (duration_modes_override IS NOT NULL OR retention_hours_override IS NOT NULL)
+      AND (${searchAccount(['name', 'email'])})`;
+    const filters = [q, q];
+    const total = db.prepare(`SELECT count(*) AS total FROM users ${where}`).get(...filters).total;
+    const pagination = listPage(req.query.page, total);
+    const accounts = db.prepare(`
+      SELECT ${userColumns} FROM users ${where}
+      ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
+    `).all(...filters, pageSize, (pagination.page - 1) * pageSize);
+    const milestones = mediaPolicies.listMilestones();
+    const retentions = mediaPolicies.roleRetentions();
+    const preloaded = { milestones, retentions };
+    res.json({
+      maxRetentionHours,
+      maxMilestoneMinutes,
+      maxMilestoneMegabytes,
+      milestones,
+      roles: roles.map((role) => ({
+        role,
+        retentionHours: retentions[role],
+        defaultRetentionHours: defaultRoleRetention[role],
+      })),
+      overrides: accounts.map((entry) => userRow(entry, preloaded)),
+      pagination,
+    });
+  });
+
+  router.post('/limits/milestones', readJson, (req, res) => {
+    const event = { actor: req.user, action: 'create_milestone', targetType: 'milestone', targetId: 'new', successStatus: 201 };
+    const milestone = auditMutation(db, event, () => {
+      requireOwner(req.user);
+      const created = mediaPolicies.createMilestone(parseMilestonePayload(req.body, false));
+      event.targetId = created.key;
+      return created;
+    });
+    res.status(201).json({ milestone });
+  });
+
+  router.post('/limits/milestones/reset', (req, res) => {
+    const event = { actor: req.user, action: 'reset_milestones', targetType: 'milestone', targetId: 'defaults' };
+    const milestones = auditMutation(db, event, () => {
+      requireOwner(req.user);
+      return mediaPolicies.resetDefaultMilestones();
+    });
+    res.json({ milestones });
+  });
+
+  router.patch('/limits/milestones/:key', readJson, (req, res) => {
+    const key = req.params.key;
+    if (!milestoneKeyPattern.test(key)) throw new RequestError(404, 'Không tìm thấy mốc thời lượng.');
+    const event = { actor: req.user, action: 'update_milestone', targetType: 'milestone', targetId: key };
+    const milestone = auditMutation(db, event, () => {
+      requireOwner(req.user);
+      return mediaPolicies.updateMilestone(key, parseMilestonePayload(req.body, true));
+    });
+    res.json({ milestone });
+  });
+
+  router.delete('/limits/milestones/:key', (req, res) => {
+    const key = req.params.key;
+    if (!milestoneKeyPattern.test(key)) throw new RequestError(404, 'Không tìm thấy mốc thời lượng.');
+    const event = { actor: req.user, action: 'delete_milestone', targetType: 'milestone', targetId: key, successStatus: 204 };
+    auditMutation(db, event, () => {
+      requireOwner(req.user);
+      return mediaPolicies.deleteMilestone(key);
+    });
+    res.status(204).end();
+  });
+
+  router.patch('/limits/roles/:role', readJson, (req, res) => {
+    const role = req.params.role;
+    if (!roles.includes(role)) throw new RequestError(404, 'Vai trò tài khoản không hợp lệ.');
+    const event = { actor: req.user, action: 'update_role_limits', targetType: 'policy', targetId: role };
+    const policy = auditMutation(db, event, () => {
+      requireOwner(req.user);
+      const retentionHours = parseRetentionHours(req.body?.retentionHours, false);
+      return mediaPolicies.setRoleRetention(role, retentionHours);
+    });
+    res.json({ policy });
+  });
+
+  router.post('/limits/email', readJson, (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const event = { actor: req.user, action: 'set_user_limits', targetType: 'user', targetId: rawEmail.slice(0, 254) || 'email' };
+    const user = auditMutation(db, event, () => {
+      requireOwner(req.user);
+      const email = readEmail(rawEmail);
+      if (!email) throw new RequestError(400, 'Hãy nhập địa chỉ email hợp lệ.');
+      const account = lookupUserByEmail.get(email);
+      if (!account) throw new RequestError(404, 'Không tìm thấy tài khoản với email này.');
+      event.targetId = account.id;
+      const modesOverride = parseUserModesOverride(req.body);
+      const retentionHours = parseRetentionHours(req.body?.retentionHours, true);
+      const updated = db.prepare(`
+        UPDATE users SET duration_modes_override = ?, retention_hours_override = ?
+        WHERE id = ? RETURNING ${userColumns}
+      `).get(modesOverride, retentionHours, account.id);
+      mediaPolicies.refreshActiveDeadlines({ userId: account.id });
+      return updated;
     });
     res.json({ user: userRow(user) });
   });

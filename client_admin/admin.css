@@ -91,6 +91,22 @@
 .admin-storage-files ul { padding: 0; margin: 6px 0 0; list-style: none; }
 .admin-storage-files li + li { margin-top: 8px; }
 .admin-storage-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.admin-limits-stack { display: grid; gap: 16px; }
+.admin-limits-note { padding: 0 16px 14px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.admin-inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.admin-editor-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(110px, 1fr); gap: 10px; align-items: start; }
+.admin-editor-hint { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.admin-milestone-checks {
+  display: grid; gap: 7px; max-height: 210px; overflow-y: auto; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--well);
+}
+.admin-dialog .admin-milestone-check, .admin-editor .admin-milestone-check {
+  display: flex; align-items: flex-start; gap: 9px; margin: 0; font-weight: 500; font-size: 13px; cursor: pointer;
+}
+.admin-editor .admin-milestone-check input[type='checkbox'] {
+  width: 17px; height: 17px; min-height: 17px; margin-top: 2px; padding: 0; flex: none; accent-color: var(--accent);
+}
+.admin-chip.inactive { background: var(--well); color: var(--muted); }
 .admin-table .button-danger { color: var(--red); border: 1px solid #663440; background: #3d2330; }
 .admin-table .button-danger:hover { background: #542a3b; }
 
@@ -108,7 +124,7 @@
 @media (max-width: 630px) {
   .admin-sidebar { display: grid; gap: 9px; }
   .admin-sidebar .brand { justify-self: start; }
-  .admin-navigation { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .admin-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); }
   .admin-navigation a { width: auto; min-height: 48px; padding: 3px; flex-direction: column; gap: 3px; text-align: center; font-size: 11px; line-height: 1.25; }
   .admin-navigation a span { display: block; }
   .admin-topbar-account span { display: none; }

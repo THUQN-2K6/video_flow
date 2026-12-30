@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { videoLink } from '../media.mjs';
-import { voiceRegion } from '../public/country-flag.mjs';
+import { videoLink } from '../src/media/media.mjs';
+import { voiceRegion } from '../client_user/country-flag.mjs';
 
 test('supported platforms remain strict while safe external HTTPS video links are accepted', () => {
   assert.deepEqual(videoLink('https://www.youtube.com/watch?v=abcdefghijk'), {

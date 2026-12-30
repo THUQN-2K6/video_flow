@@ -7,17 +7,19 @@ import { canUseDurationMode, durationModes, historyLifetime, hour, modesFor, out
 export const filesExpired = (job, now = Date.now()) =>
   job.files_purged_at != null || (job.files_expires_at != null && job.files_expires_at <= now);
 
-export function createJobRetention(db, { uploadDirectory, busy, onPurge }) {
-  const roleDeadline = `output_ready_at + CASE NEW.role
-    WHEN 'owner' THEN ${outputLifetime('owner')} WHEN 'admin' THEN ${outputLifetime('admin')}
-    ELSE ${outputLifetime('user')} END`;
+export function createJobRetention(db, { uploadDirectory, busy, onPurge, policies }) {
+  const effectiveHours = `coalesce(NEW.retention_hours_override,
+    (SELECT retention_hours FROM role_policies WHERE role = NEW.role),
+    CASE NEW.role WHEN 'owner' THEN 168 WHEN 'admin' THEN 24 ELSE 2 END)`;
+  const roleDeadline = `(output_ready_at + (${effectiveHours}) * ${hour})`;
   db.exec(`
     BEGIN;
     CREATE INDEX IF NOT EXISTS jobs_expiring_files ON jobs (files_expires_at) WHERE files_purged_at IS NULL;
     CREATE INDEX IF NOT EXISTS jobs_expiring_history ON jobs (history_expires_at);
     DROP TRIGGER IF EXISTS jobs_retention_on_role_change;
     CREATE TRIGGER jobs_retention_on_role_change
-    AFTER UPDATE OF role ON users WHEN OLD.role <> NEW.role
+    AFTER UPDATE OF role, retention_hours_override ON users
+    WHEN OLD.role <> NEW.role OR OLD.retention_hours_override IS NOT NEW.retention_hours_override
     BEGIN
       UPDATE jobs SET files_expires_at = ${roleDeadline},
         history_expires_at = max(coalesce(history_expires_at, output_ready_at + ${historyLifetime}), ${roleDeadline})
@@ -87,9 +89,10 @@ export function createJobRetention(db, { uploadDirectory, busy, onPurge }) {
       fileSizes.set(entry.name, await directoryBytes(root));
     }
     const rows = db.prepare(`
-      SELECT j.*, u.role FROM jobs j JOIN users u ON u.id = j.user_id
+      SELECT j.*, u.role, u.duration_modes_override, u.retention_hours_override FROM jobs j JOIN users u ON u.id = j.user_id
     `).all();
     for (const job of rows) {
+      const accountLifetime = policies ? policies.lifetimeForAccount(job) : outputLifetime(job.role);
       const mediaBytes = fileSizes.get(job.id) ?? 0;
       const active = ['queued', 'running', 'review', 'cancelling'].includes(job.status);
       if (job.duration_mode !== null) {
@@ -99,7 +102,7 @@ export function createJobRetention(db, { uploadDirectory, busy, onPurge }) {
         if (job.status === 'done' && job.output_ready_at === null && mediaBytes && !filesExpired(job, current)) {
           const outputReadyAt = job.files_expires_at === null ? job.updated_at
             : job.files_expires_at - workingFilesLifetime(job.duration, job.duration_mode);
-          const deadline = outputReadyAt + outputLifetime(job.role);
+          const deadline = outputReadyAt + accountLifetime;
           migrateOutputDeadline.run(outputReadyAt, deadline, outputReadyAt + historyLifetime, deadline, job.id, current);
         }
         continue;
@@ -107,14 +110,16 @@ export function createJobRetention(db, { uploadDirectory, busy, onPurge }) {
       let selected;
       try { selected = JSON.parse(await readFile(join(jobDirectory(job.id), 'options.json'), 'utf8')).durationMode; }
       catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
-      const modes = modesFor(job.role);
-      const mode = canUseDurationMode(job.role, selected) ? selected
-        : selected ? Object.keys(modes).at(-1) : 'standard';
-      const bytes = active ? Math.max(mediaBytes, workspaceBudget(durationModes[mode])) : mediaBytes;
+      const modes = policies ? policies.modesForAccount(job) : modesFor(job.role);
+      const allowed = policies ? policies.canUseAccountMode(job, selected) : canUseDurationMode(job.role, selected);
+      const mode = allowed ? selected
+        : selected ? Object.keys(modes).at(-1) : (Object.keys(modes)[0] ?? 'standard');
+      const resolvedMode = policies ? policies.resolveJobMode({ duration_mode: mode }) : (durationModes[mode] ?? durationModes.standard);
+      const bytes = active ? Math.max(mediaBytes, workspaceBudget(resolvedMode)) : mediaBytes;
       const terminal = !['queued', 'running', 'cancelling', 'deleting'].includes(job.status);
       const keepFiles = !filesExpired(job, now) && (job.status === 'done' || job.status === 'review' || job.retry_available);
       const outputReadyAt = keepFiles && job.status === 'done' ? now : null;
-      const lifetime = outputReadyAt === null ? workingFilesLifetime(job.duration, mode) : outputLifetime(job.role);
+      const lifetime = outputReadyAt === null ? workingFilesLifetime(job.duration, mode) : accountLifetime;
       const filesUntil = terminal ? now + (keepFiles ? lifetime : 0) : null;
       const historyUntil = terminal ? Math.max(job.updated_at + historyLifetime, filesUntil ?? now) : null;
       saveLegacy.run(mode, bytes, filesUntil, historyUntil,

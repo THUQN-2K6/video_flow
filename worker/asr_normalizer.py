@@ -372,6 +372,6 @@ class Normalizer(LLMClient):
 
 
 def from_environment(project_root=None):
-    load_env_file(Path(project_root or Path(__file__).parent) / ".env")
+    load_env_file(Path(project_root or Path(__file__).resolve().parent.parent) / ".env")
     config = resolve_config()
     return Normalizer(config) if config else None

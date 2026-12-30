@@ -79,7 +79,7 @@ def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-PROFILES = Path(__file__).parent / "profiles"
+PROFILES = Path(__file__).resolve().parent.parent / "profiles"
 LANGUAGES = read_json(PROFILES / "languages.json")
 
 

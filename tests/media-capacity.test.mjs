@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { bytesForMegabytes, DiskCapacityError, findSilentNarration, orderedOverlap, requireDiskSpace,
-  scratchBytes, stageTimeout, timelineOffset } from '../media-capacity.mjs';
-import { accountMediaBudget, durationModes, workspaceBudget } from '../media-policy.mjs';
-import { uncoveredSpeech } from '../public/speech-coverage.mjs';
+  scratchBytes, stageTimeout, timelineOffset } from '../src/media/media-capacity.mjs';
+import { accountMediaBudget, durationModes, workspaceBudget } from '../src/media/media-policy.mjs';
+import { uncoveredSpeech } from '../client_user/speech-coverage.mjs';
 
 test('long videos extend stage time while retaining a finite deadline', () => {
   assert.equal(stageTimeout(0, 60, 8), 3_600_000);

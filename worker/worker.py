@@ -265,7 +265,7 @@ def prepare(models, work, source, duration):
             for line in cuts_path.read_text(encoding="utf-8").splitlines():
                 if "pts_time:" in line:
                     cuts.append(float(line.split("pts_time:")[-1]))
-        draft = prepare_voiceover_draft(work, options, duration, cuts, progress, Path(__file__).parent)
+        draft = prepare_voiceover_draft(work, options, duration, cuts, progress, Path(__file__).resolve().parent.parent)
         draft["sourceSeconds"] = 0.0
         draft["draftSeconds"] = perf_counter() - clock
         write_json(work / "draft.json", draft)
@@ -299,7 +299,7 @@ def prepare(models, work, source, duration):
         for line in cuts_path.read_text(encoding="utf-8").splitlines():
             if "pts_time:" in line:
                 cuts.append(float(line.split("pts_time:")[-1]))
-    normalizer = from_environment(Path(__file__).parent)
+    normalizer = from_environment(Path(__file__).resolve().parent.parent)
     draft = draft_plan(cues, cuts, options, duration, language, method, models / "translation", progress,
                        normalizer=normalizer)
     if not draft["rows"]:

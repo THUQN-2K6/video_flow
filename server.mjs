@@ -7,21 +7,21 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import outputLanguages from './profiles/languages.json' with { type: 'json' };
-import { createAdminRouter, hasAdminAccess } from './admin.mjs';
-import { auditMutation, ensureAdminAudit, recordAdminAudit } from './admin-audit.mjs';
-import { accessCountry, setupAdminActivity } from './admin-activity.mjs';
-import { setupAccountRecovery } from './account-recovery.mjs';
-import { createFlagHandler, flagDirectory } from './country-flags.mjs';
-import { createDevReload } from './dev-reload.mjs';
-import { createJobRetention, filesExpired } from './job-retention.mjs';
-import { DiskCapacityError, orderedOverlap, requireDiskSpace } from './media-capacity.mjs';
-import { uncoveredSpeech } from './public/speech-coverage.mjs';
-import { accountMediaBudget, canUseDurationMode, configuredLimit, durationModes, historyLifetime, hour, minute, modesFor,
-  outputLifetime, queueLimit, workingFilesLifetime, workspaceBudget } from './media-policy.mjs';
-import { adminHome, adminPage } from './views/admin-routes.mjs';
+import { createAdminRouter, hasAdminAccess } from './src/admin/admin.mjs';
+import { auditMutation, ensureAdminAudit, recordAdminAudit } from './src/admin/admin-audit.mjs';
+import { accessCountry, setupAdminActivity } from './src/admin/admin-activity.mjs';
+import { setupAccountRecovery } from './src/core/account-recovery.mjs';
+import { createFlagHandler, flagDirectory } from './src/core/country-flags.mjs';
+import { createDevReload } from './src/core/dev-reload.mjs';
+import { createJobRetention, filesExpired } from './src/media/job-retention.mjs';
+import { DiskCapacityError, orderedOverlap, requireDiskSpace } from './src/media/media-capacity.mjs';
+import { uncoveredSpeech } from './client_user/speech-coverage.mjs';
+import { configuredLimit, durationModes, historyLifetime, hour, minute,
+  queueLimit, setupMediaPolicies, workingFilesLifetime, workspaceBudget } from './src/media/media-policy.mjs';
+import { adminHome, adminPage } from './client_admin/admin-routes.mjs';
 import { baseVideoFile, bytesForMegabytes, cleanFailedJob, cleanJob, data, directoryBytes, downloadFiles,
   ensureVoicePreview, jobDirectory, jobsDirectory, mediaReady, mediaRoot, prepareMp4Download, processJob, videoLink,
-  videoPlatforms } from './media.mjs';
+  videoPlatforms } from './src/media/media.mjs';
 
 const port = Number(process.env.VIDFLOW_PORT || 3000);
 const host = '127.0.0.1';
@@ -87,11 +87,13 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'account_
   db.exec("ALTER TABLE users ADD COLUMN account_state TEXT NOT NULL DEFAULT 'active' CHECK(account_state IN ('active', 'locked', 'archived'))");
 }
 ensureAdminAudit(db);
+const mediaPolicies = setupMediaPolicies(db);
 const adminActivity = setupAdminActivity(db);
 const retention = createJobRetention(db, {
   uploadDirectory,
   busy: jobFilesBusy,
   onPurge: clearDownloadStates,
+  policies: mediaPolicies,
 });
 
 class RequestError extends Error {
@@ -113,7 +115,8 @@ const findRegistration = db.prepare(`${duplicateAccount} LIMIT 1`);
 const insertAccount = db.prepare(`
   INSERT INTO users (id, name, email, salt, password_hash, role, created_at)
   SELECT ?, ?, ?, ?, ?, 'user', ? WHERE NOT EXISTS (${duplicateAccount})
-  ON CONFLICT(email) DO NOTHING RETURNING id, name, email, role, created_at, account_state, country_code, country_seen_at
+  ON CONFLICT(email) DO NOTHING
+  RETURNING id, name, email, role, created_at, account_state, country_code, country_seen_at, duration_modes_override, retention_hours_override
 `);
 const recovery = setupAccountRecovery({
   db, RequestError, readEmail, newPassword, fingerprint, origin: `http://${host}:${port}`,
@@ -173,7 +176,8 @@ function currentUser(req) {
   const token = getToken(req);
   if (!token) return null;
   return db.prepare(`
-    SELECT u.id, u.name, u.email, u.role, u.country_code, u.country_seen_at
+    SELECT u.id, u.name, u.email, u.role, u.country_code, u.country_seen_at,
+      u.duration_modes_override, u.retention_hours_override
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > ? AND u.account_state = 'active'
   `).get(fingerprint(token), Date.now()) ?? null;
@@ -311,13 +315,17 @@ if (process.env.VIDFLOW_DEV === '1' && process.send) {
     next();
   });
   devReload = createDevReload(app);
-  app.get(['/', '/index.html'], (_req, res) => devReload.sendPage(res, resolve('public/index.html')));
+  app.get(['/', '/index.html'], (_req, res) => devReload.sendPage(res, resolve('client_user/index.html')));
 }
 app.use('/assets/fonts', express.static(resolve('node_modules/@fontsource/be-vietnam-pro')));
 app.get('/assets/flags/:code.png', createFlagHandler());
 app.use('/assets/flags', express.static(flagDirectory));
 app.get('/assets/icons.js', (req, res) => res.sendFile(resolve('node_modules/lucide/dist/umd/lucide.min.js')));
-app.use(express.static(resolve('public')));
+app.use(express.static(resolve('client_user'), {
+  setHeaders(res, filePath) {
+    if (/\.(?:html|m?js|css)$/i.test(filePath)) res.set('Cache-Control', 'no-cache');
+  },
+}));
 
 function requireAdminPage(req, res, next) {
   res.set('Cache-Control', 'no-store');
@@ -326,12 +334,12 @@ function requireAdminPage(req, res, next) {
 }
 
 for (const file of ['admin.js', 'admin.css', 'admin-routes.mjs']) {
-  app.get(`/${file}`, requireAdminPage, (_req, res) => res.sendFile(file, { root: resolve('views') }));
+  app.get(`/${file}`, requireAdminPage, (_req, res) => res.sendFile(file, { root: resolve('client_admin') }));
 }
 
 app.get(['/admin', '/admin/{*path}'], requireAdminPage, (req, res) => {
   if (!adminPage(req.path)) return res.redirect(adminHome);
-  const page = resolve('views/admin.html');
+  const page = resolve('client_admin/admin.html');
   return devReload ? devReload.sendPage(res, page) : res.sendFile(page);
 });
 
@@ -358,14 +366,17 @@ app.get('/api/voice-preview', limitVoicePreviews, async (req, res, next) => {
 app.get('/api/session', (req, res) => {
   const user = currentUser(req);
   if (user) adminActivity.observeAccess(user, accessCountry(req), Date.now());
+  const policy = mediaPolicies.effectivePolicy(user);
+  const primaryMode = Object.values(policy.durationModes)[0] ?? durationModes.standard;
   res.json({ user: user ? userView(user) : null, ready: mediaReady(),
-    limits: { ...durationModes.standard, durationModes: modesFor(user?.role) },
+    limits: { ...primaryMode, durationModes: policy.durationModes, retentionHours: policy.retentionHours },
     downloadOptions: true, outputLanguages: languageChoices });
 });
 
 app.post('/api/register', readSmallJson, verifyAttempts, requireNewAccount, async (req, res) => {
   const { user, hash } = await createAccount(req.registration);
-  res.status(201).json({ user: login(req, res, user, hash), durationModes: modesFor(user.role) });
+  const policy = mediaPolicies.effectivePolicy(user);
+  res.status(201).json({ user: login(req, res, user, hash), durationModes: policy.durationModes, retentionHours: policy.retentionHours });
 });
 
 app.post('/api/login', readSmallJson, verifyAttempts, async (req, res) => {
@@ -376,7 +387,8 @@ app.post('/api/login', readSmallJson, verifyAttempts, async (req, res) => {
     throw new RequestError(401, 'Email hoặc mật khẩu không đúng.');
   }
   if (user.account_state !== 'active') throw new RequestError(403, 'Tài khoản đã bị khóa hoặc lưu trữ. Hãy liên hệ quản trị viên.');
-  res.json({ user: login(req, res, user, user.password_hash), durationModes: modesFor(user.role) });
+  const policy = mediaPolicies.effectivePolicy(user);
+  res.json({ user: login(req, res, user, user.password_hash), durationModes: policy.durationModes, retentionHours: policy.retentionHours });
 });
 
 app.post('/api/forgot-password', readSmallJson, limitRecoveryRequests, (req, res) => {
@@ -413,10 +425,12 @@ function jobView(job) {
   };
 }
 
-const uploadParsers = Object.fromEntries(Object.entries(durationModes).map(([name, mode]) => [name, multer({
-  dest: uploadDirectory,
-  limits: { fileSize: bytesForMegabytes(mode.megabytes), files: 2, fields: 12, parts: 15, fieldSize: 32768 },
-}).fields([{ name: 'video', maxCount: 1 }, { name: 'sourceCaptions', maxCount: 1 }])]));
+function createUploadParser(megabytes) {
+  return multer({
+    dest: uploadDirectory,
+    limits: { fileSize: bytesForMegabytes(megabytes), files: 2, fields: 12, parts: 15, fieldSize: 32768 },
+  }).fields([{ name: 'video', maxCount: 1 }, { name: 'sourceCaptions', maxCount: 1 }]);
+}
 
 const allowedNarrationModes = new Set(['translate', 'voiceover']);
 const allowedStoryStyles = new Set(['storytelling', 'showcase', 'review', 'educational', 'humorous']);
@@ -488,12 +502,15 @@ function assertQueueAvailable(user, exceptId = null) {
   }
 }
 
-function selectDurationMode(name, role) {
-  if (typeof name !== 'string' || !Object.hasOwn(durationModes, name)) {
+function selectDurationMode(name, account) {
+  const milestone = typeof name === 'string' ? mediaPolicies.getMilestone(name) : null;
+  if (!milestone) {
     throw new RequestError(400, 'Mức thời lượng video không hợp lệ.');
   }
-  if (!canUseDurationMode(role, name)) throw new RequestError(403, 'Tài khoản chưa có quyền xử lý video ở mức này.');
-  return durationModes[name];
+  if (!mediaPolicies.canUseAccountMode(account, name)) {
+    throw new RequestError(403, 'Tài khoản chưa có quyền xử lý video ở mức này.');
+  }
+  return milestone;
 }
 
 function reservedBytes(userId) {
@@ -511,7 +528,7 @@ async function checkWritingCapacity() {
 function assertMediaAvailable(user, bytes) {
   const total = db.prepare('SELECT coalesce(sum(media_bytes), 0) AS bytes FROM jobs').get().bytes;
   const personal = db.prepare('SELECT coalesce(sum(media_bytes), 0) AS bytes FROM jobs WHERE user_id = ?').get(user.id).bytes;
-  const accountBudget = accountMediaBudget(user.role, mediaBudget);
+  const accountBudget = mediaPolicies.budgetForAccount(user, mediaBudget);
   if (total + reservedBytes() + bytes > mediaBudget) {
     throw new RequestError(507, 'Kho video tạm đã đạt hạn mức. Hãy thử lại sau khi có tệp được dọn.');
   }
@@ -524,9 +541,10 @@ app.post('/api/jobs', requireLogin, readSmallJson, async (req, res) => {
   assertQueueAvailable(req.user);
   const multipart = req.is('multipart/form-data');
   const announcedMode = req.get('x-vidflow-duration-mode');
-  const uploadMode = announcedMode ?? (multipart ? Object.keys(modesFor(req.user.role)).at(-1)
-    : req.body?.durationMode ?? 'standard');
-  const uploadLimit = selectDurationMode(uploadMode, req.user.role);
+  const defaultMode = mediaPolicies.defaultModeKey(req.user);
+  const uploadMode = announcedMode ?? (multipart ? Object.keys(mediaPolicies.modesForAccount(req.user)).at(-1)
+    : req.body?.durationMode ?? defaultMode);
+  const uploadLimit = selectDurationMode(uploadMode, req.user);
   req.uploadLimit = uploadLimit;
   const length = Number(req.get('content-length'));
   const maxRequest = bytesForMegabytes(uploadLimit.megabytes) + 576 * 1024;
@@ -545,12 +563,12 @@ app.post('/api/jobs', requireLogin, readSmallJson, async (req, res) => {
     await checkWritingCapacity();
     if (res.destroyed) return;
     if (multipart) await new Promise((resolveUpload, rejectUpload) => {
-      uploadParsers[uploadMode](req, res, (error) => error ? rejectUpload(error) : resolveUpload());
+      createUploadParser(uploadLimit.megabytes)(req, res, (error) => error ? rejectUpload(error) : resolveUpload());
     });
     if (res.destroyed) return;
     const video = req.files?.video?.[0];
     const captions = req.files?.sourceCaptions?.[0];
-    const { sourceType, url, sourceLanguage = 'auto', quality = '720', audioMode = 'replace', durationMode = 'standard' } = req.body ?? {};
+    const { sourceType, url, sourceLanguage = 'auto', quality = '720', audioMode = 'replace', durationMode = defaultMode } = req.body ?? {};
     const isLink = sourceType === 'link' || Object.hasOwn(videoPlatforms, sourceType);
     const link = isLink && !video && typeof url === 'string' ? videoLink(url.trim()) : null;
     const validUpload = sourceType === 'upload' && Boolean(video?.size) && !url;
@@ -562,7 +580,7 @@ app.post('/api/jobs', requireLogin, readSmallJson, async (req, res) => {
     if (!sourceLanguages.has(sourceLanguage) || !['480', '720', '1080'].includes(quality) || !['replace', 'mix'].includes(audioMode)) {
       throw new RequestError(400, 'Tùy chọn lồng tiếng không hợp lệ.');
     }
-    const mode = selectDurationMode(durationMode, req.user.role);
+    const mode = selectDurationMode(durationMode, req.user);
     if (announcedMode !== undefined && durationMode !== announcedMode) {
       throw new RequestError(400, 'Mức thời lượng không khớp với yêu cầu tải tệp.');
     }
@@ -614,7 +632,9 @@ app.get('/api/jobs', requireLogin, (req, res) => {
     SELECT * FROM jobs WHERE user_id = ? AND (history_expires_at IS NULL OR history_expires_at > ?)
     ORDER BY created_at DESC LIMIT 100
   `).all(req.user.id, Date.now());
-  res.json({ jobs: rows.map(jobView), adminPath: userView(req.user).adminPath });
+  const policy = mediaPolicies.effectivePolicy(req.user);
+  res.json({ jobs: rows.map(jobView), adminPath: userView(req.user).adminPath,
+    durationModes: policy.durationModes, retentionHours: policy.retentionHours });
 });
 
 function requireJob(req, res, next) {
@@ -706,7 +726,9 @@ function approvedRows(body, draft) {
 const readApproval = express.json({ limit: '8mb', inflate: false });
 app.post('/api/jobs/:id/approve', requireLogin, requireJob, async (req, res) => {
   requireReview(req.job);
-  if (req.job.duration_mode) selectDurationMode(req.job.duration_mode, req.user.role);
+  if (req.job.duration_mode && mediaPolicies.getMilestone(req.job.duration_mode)) {
+    selectDurationMode(req.job.duration_mode, req.user);
+  }
   assertQueueAvailable(req.user, req.job.id);
   submissions.set(req.user.id, { userId: req.user.id, bytes: 0 });
   try {
@@ -846,7 +868,7 @@ function mp4DownloadStatus(req, res) {
     throw new RequestError(404, 'Tệp tải xuống chưa được chuẩn bị. Hãy bấm Tải MP4.');
   }
   assertQueueAvailable(req.user);
-  const mode = durationModes[job.duration_mode] ?? durationModes.standard;
+  const mode = mediaPolicies.resolveJobMode(job);
   const bytes = bytesForMegabytes(mode.outputMegabytes + 16);
   assertMediaAvailable(req.user, bytes);
   downloadStates.set(key, {
@@ -894,17 +916,24 @@ app.get('/api/jobs/:id/files/:type', requireLogin, requireJob, (req, res, next) 
 });
 
 function retryBudget(job) {
-  const user = db.prepare('SELECT id, role FROM users WHERE id = ? AND account_state = ?').get(job.user_id, 'active');
+  const user = db.prepare(`
+    SELECT id, role, duration_modes_override, retention_hours_override
+    FROM users WHERE id = ? AND account_state = ?
+  `).get(job.user_id, 'active');
   if (!user) throw new RequestError(409, 'Tài khoản của tác vụ hiện không hoạt động.');
   assertQueueAvailable(user, job.id);
-  const mode = selectDurationMode(job.duration_mode ?? 'standard', user.role);
+  const fallbackKey = mediaPolicies.defaultModeKey(user);
+  const mode = job.duration_mode && mediaPolicies.getMilestone(job.duration_mode)
+    ? selectDurationMode(job.duration_mode, user)
+    : selectDurationMode(fallbackKey, user);
   const bytes = workspaceBudget(mode);
   assertMediaAvailable(user, Math.max(0, bytes - job.media_bytes));
   return bytes;
 }
 
 app.use('/api/admin', createAdminRouter({
-  db, requireLogin, RequestError, drain, readName, readNewAccount, createAccount, cancelJob, deleteJob, retryBudget,
+  db, requireLogin, RequestError, drain, readName, readEmail, readNewAccount, createAccount, cancelJob, deleteJob, retryBudget,
+  mediaPolicies,
   storage: { uploadDirectory, expireJobFiles, requireOutput, startFileStream },
 }));
 
@@ -990,8 +1019,14 @@ async function drain() {
         media_bytes = ?, files_expires_at = ?, history_expires_at = ?, output_ready_at = ?
       WHERE id = ? AND status = 'running'
     `);
-    const details = db.prepare('SELECT j.duration, u.role FROM jobs j JOIN users u ON u.id = j.user_id WHERE j.id = ?');
-    const owner = db.prepare("SELECT role FROM users WHERE id = ? AND account_state = 'active'");
+    const details = db.prepare(`
+      SELECT j.duration, u.role, u.duration_modes_override, u.retention_hours_override
+      FROM jobs j JOIN users u ON u.id = j.user_id WHERE j.id = ?
+    `);
+    const owner = db.prepare(`
+      SELECT role, duration_modes_override, retention_hours_override
+      FROM users WHERE id = ? AND account_state = 'active'
+    `);
     while (!devRestart) {
       const queued = nextJob.get();
       const download = pendingDownloads().find(({ state }) => state === 'queued');
@@ -1007,10 +1042,10 @@ async function drain() {
       async function finishJob(status, progress, error, retryAvailable = false) {
         const now = Date.now();
         const remaining = await directoryBytes(cwd);
-        const { duration, role } = details.get(job.id);
+        const jobAccount = details.get(job.id);
         const completed = status === 'done';
-        const lifetime = completed ? outputLifetime(role)
-          : status === 'review' || retryAvailable ? workingFilesLifetime(duration, job.duration_mode) : 0;
+        const lifetime = completed ? mediaPolicies.lifetimeForAccount(jobAccount)
+          : status === 'review' || retryAvailable ? workingFilesLifetime(jobAccount.duration, job.duration_mode) : 0;
         finish.run(status, status, progress, error, Number(retryAvailable), now,
           status === 'review' ? Math.max(remaining, job.media_bytes) : remaining,
           now + lifetime, now + historyLifetime, completed ? now : null, job.id);
@@ -1018,11 +1053,13 @@ async function drain() {
       try {
         const user = owner.get(job.user_id);
         if (!user) throw new Error('Tài khoản của tác vụ hiện không hoạt động.');
-        selectDurationMode(job.duration_mode ?? 'standard', user.role);
+        const activeMode = job.duration_mode && mediaPolicies.getMilestone(job.duration_mode)
+          ? selectDurationMode(job.duration_mode, user)
+          : mediaPolicies.resolveJobMode(job);
         const result = await processJob(job, (stage, progress, details = {}) => {
           const { title, duration, detectedLanguage } = details;
           save.run(stage, progress, title?.slice(0, 160) ?? null, duration ?? null, detectedLanguage ?? null, Date.now(), job.id);
-        }, controller.signal);
+        }, controller.signal, activeMode);
         if (result?.review) {
           const { flaggedRows = 0, unmappedSourceIds = [], speechReview = [] } = result.quality || {};
           const summary = [flaggedRows && `${flaggedRows} đoạn cần đối chiếu`,

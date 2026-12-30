@@ -3,9 +3,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import ffmpeg from 'ffmpeg-static';
 import ffprobe from '@ffprobe-installer/ffprobe';
-import outputLanguages from './profiles/languages.json' with { type: 'json' };
+import outputLanguages from '../../profiles/languages.json' with { type: 'json' };
 import { bytesForMegabytes, DiskCapacityError, findSilentNarration, originalAudioVolume, requireDiskSpace, scratchBytes,
   stageTimeout, timelineOffset } from './media-capacity.mjs';
 import { configuredLimit, durationModes, hour, workspaceBudget } from './media-policy.mjs';
@@ -16,7 +17,8 @@ export const mediaRoot = resolve(process.env.VIDFLOW_MEDIA_DIR || data);
 const models = resolve(process.env.VIDFLOW_MODEL_DIR || join(data, 'models'));
 export { models as modelDirectory };
 const python = resolve(process.env.VIDFLOW_PYTHON || '.venv/Scripts/python.exe');
-const limitsScript = resolve('media-limits.py');
+const limitsScript = fileURLToPath(new URL('../../worker/media-limits.py', import.meta.url));
+const workerScript = fileURLToPath(new URL('../../worker/worker.py', import.meta.url));
 const memoryLimit = Math.min(16384, configuredLimit('VIDFLOW_WORKER_MEMORY_MB', 4096));
 const cpuLimit = Math.min(90, configuredLimit('VIDFLOW_WORKER_CPU_PERCENT', 75));
 export const jobsDirectory = join(mediaRoot, 'jobs');
@@ -347,7 +349,7 @@ async function runWorker(action, cwd, args, update, signal, timeout) {
   let workerError;
   try {
     await command(python, [
-      '-X', 'utf8', resolve('worker.py'), action, models, cwd, ...args,
+      '-X', 'utf8', workerScript, action, models, cwd, ...args,
     ], {
       cwd, signal,
       timeout,
@@ -476,10 +478,10 @@ async function withWorkspaceLimit(cwd, budget, signal, timeout, run) {
   }
 }
 
-export async function processJob(job, update, signal) {
+export async function processJob(job, update, signal, resolvedMode) {
   const cwd = jobDirectory(job.id);
-  const mode = durationModes[job.duration_mode] ?? durationModes.standard;
-  const timedMinutes = mode.minutes ?? durationModes['two-hours'].minutes;
+  const mode = resolvedMode ?? durationModes[job.duration_mode] ?? durationModes.standard;
+  const timedMinutes = Math.max(30, mode.minutes ?? durationModes['two-hours'].minutes);
   return withWorkspaceLimit(cwd, job.media_bytes || workspaceBudget(mode), signal, timedMinutes / 15 * hour,
     (boundedSignal) => runJob(job, mode, cwd, update, boundedSignal));
 }
@@ -779,7 +781,7 @@ export async function cleanFailedJob(job) {
 }
 
 const voicePreviewsDirectory = join(data, 'voice-previews');
-const bundledVoiceSamplesDirectory = resolve('public/assets/voice-samples');
+const bundledVoiceSamplesDirectory = resolve('client_user/assets/voice-samples');
 const pendingVoicePreviews = new Map();
 
 export function bundledSampleName(language, voice) {
@@ -812,7 +814,7 @@ export async function ensureVoicePreview(language, voice) {
       let workerError;
       try {
         await command(python, [
-          '-X', 'utf8', resolve('worker.py'), 'preview', models, language, resolvedVoice, target, ffmpeg,
+          '-X', 'utf8', workerScript, 'preview', models, language, resolvedVoice, target, ffmpeg,
         ], {
           cwd: voicePreviewsDirectory,
           timeout: 45_000,

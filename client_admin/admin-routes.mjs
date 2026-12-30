@@ -3,6 +3,7 @@ export const adminHome = '/admin';
 export function adminPage(path) {
   if (['/admin', '/admin/', '/admin/overview'].includes(path)) return 'overview';
   if (path === '/admin/users') return 'users';
+  if (path === '/admin/limits') return 'limits';
   if (path === '/admin/jobs') return 'jobs';
   if (path === '/admin/storage') return 'storage';
   if (path === '/admin/downloads') return 'downloads';

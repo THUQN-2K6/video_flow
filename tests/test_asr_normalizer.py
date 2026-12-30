@@ -1,8 +1,12 @@
 import json
+import sys
 import unittest
 from io import BytesIO
+from pathlib import Path
 from urllib.error import HTTPError
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "worker"))
 
 from asr_normalizer import Normalizer, guard, http_transport, parse_reply, resolve_config
 from narration import draft_plan

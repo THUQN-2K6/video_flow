@@ -90,7 +90,7 @@ test('admin account lifecycle, job management, and filtered audit export', { tim
   assert.equal((await api('/session')).data.user, null);
   assert.equal('adminPath' in (await api('/session', firstSession.cookie)).data.user, false);
   assert.equal('adminPath' in (await api('/jobs', firstSession.cookie)).data, false);
-  for (const path of ['/admin', '/admin/storage', '/admin/login', '/admin.js', '/admin.css', '/admin-routes.mjs']) {
+  for (const path of ['/admin', '/admin/limits', '/admin/storage', '/admin/login', '/admin.js', '/admin.css', '/admin-routes.mjs']) {
     for (const cookie of [undefined, firstSession.cookie]) {
       const response = await navigation(path, cookie);
       assert.equal(response.status, 404, path);
@@ -104,7 +104,7 @@ test('admin account lifecycle, job management, and filtered audit export', { tim
   for (const cookie of [owner.cookie, otherSession.cookie]) {
     assert.equal((await api('/session', cookie)).data.user.adminPath, '/admin');
     assert.equal((await api('/jobs', cookie)).data.adminPath, '/admin');
-    for (const path of ['/admin', '/admin.js', '/admin.css', '/admin-routes.mjs']) {
+    for (const path of ['/admin', '/admin/limits', '/admin.js', '/admin.css', '/admin-routes.mjs']) {
       assert.equal((await navigation(path, cookie)).status, 200, path);
     }
   }

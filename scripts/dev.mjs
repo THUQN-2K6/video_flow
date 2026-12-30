@@ -47,14 +47,17 @@ function schedule(action) {
 }
 
 const clientFile = /\.(?:html|css|[cm]?js|svg|png|webp|jpe?g|gif|ico|woff2?)$/i;
-const serverFile = /^[^.].*\.(?:[cm]?js|py)$/;
+const serverFile = /(?:^|\/)[^./][^/]*\.(?:[cm]?js|py)$/;
+const isServerSource = (name) => !name || (!name.includes('__pycache__') && serverFile.test(name));
 const configurationFiles = new Set(['.env', 'package.json', 'package-lock.json']);
 const watchers = [
-  watch('.', {}, (name) => !name || configurationFiles.has(name) || serverFile.test(name) ? 'restart' : null),
-  watch('public', { recursive: true }, (name) => {
+  watch('.', {}, (name) => !name || configurationFiles.has(name) || isServerSource(name) ? 'restart' : null),
+  watch('src', { recursive: true }, (name) => isServerSource(name) ? 'restart' : null),
+  watch('worker', { recursive: true }, (name) => isServerSource(name) ? 'restart' : null),
+  watch('client_user', { recursive: true }, (name) => {
     return !name || clientFile.test(name) ? 'reload' : null;
   }),
-  watch('views', { recursive: true }, (name) => {
+  watch('client_admin', { recursive: true }, (name) => {
     if (!name || name === 'admin-routes.mjs') return 'restart';
     return clientFile.test(name) ? 'reload' : null;
   }),

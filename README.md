@@ -132,19 +132,18 @@ flowchart TD
 
 | Tệp hoặc thư mục | Vai trò |
 | --- | --- |
-| `public/` | Trang Studio, hộp thoại đăng nhập và duyệt lời, trình phát, lịch sử và quản trị. |
-| `server.mjs` | API HTTP, phiên đăng nhập bằng cookie, phân quyền theo tác vụ, SQLite và hàng đợi. |
-| `account-recovery.mjs` | Gửi liên kết đặt lại mật khẩu qua SMTP, kiểm tra mã dùng một lần và thu hồi phiên cũ. |
-| `media.mjs` | Chuẩn hóa liên kết video, nhận diện track đa phương tiện, điều phối FFmpeg và worker, hủy tiến trình và ghép MP4. |
-| `worker.py` | Cài mô hình, nhận diện lời nguồn hoặc đọc phụ đề, chuyển lời sang tầng dịch và tạo giọng. |
-| `narration.py` | Chia cụm, dịch, áp dụng thuật ngữ, tạo giọng theo mốc và ghi phụ đề. |
-| `narration_quality.py` | Các quy tắc đối chiếu nội dung và kiểm tra bản đã duyệt. |
-| `asr_normalizer.py` | Đọc cấu hình, chọn model, gọi Gemini hoặc API tương thích OpenAI và kiểm tra kết quả chuẩn hóa lời nhận diện. |
-| `profiles/languages.json` | Danh mục ngôn ngữ, giọng đọc, phông phụ đề và mã track âm thanh. |
-| `profiles/vi.json` | Hồ sơ đầu ra tiếng Việt, gồm giọng đọc, cách đọc tên, cách rút gọn và thuật ngữ. |
-| `scripts/setup-media.ps1` | Tạo môi trường Python và tải mô hình trên Windows. |
+| `client_user/` | Giao diện người dùng (Studio): hộp thoại đăng nhập, duyệt lời, trình phát và lịch sử video. |
+| `client_admin/` | Giao diện Quản trị (`/admin`): tổng quan, người dùng, hạn mức video, tác vụ, bộ nhớ, lượt tải và nhật ký. |
+| `server.mjs` | Điểm vào máy chủ Express: API HTTP, phiên đăng nhập bằng cookie, SQLite và hàng đợi tác vụ. |
+| `src/core/` | Các mô-đun cốt lõi: khôi phục mật khẩu qua SMTP (`account-recovery.mjs`), cờ quốc gia (`country-flags.mjs`), tự tải lại khi dev (`dev-reload.mjs`). |
+| `src/admin/` | Các mô-đun quản trị: router quản trị & hạn mức (`admin.mjs`), nhật ký thao tác (`admin-audit.mjs`), theo dõi quốc gia/lượt tải (`admin-activity.mjs`), quản lý bộ nhớ (`admin-storage.mjs`). |
+| `src/media/` | Điều phối FFmpeg/yt-dlp/worker (`media.mjs`), chính sách mốc thời lượng động (`media-policy.mjs`), tính dung lượng & âm lượng (`media-capacity.mjs`), tự dọn tệp hết hạn (`job-retention.mjs`). |
+| `worker/` | Tầng xử lý Python: giới hạn RAM/CPU Job Object (`media-limits.py`), cài mô hình & Whisper (`worker.py`), dịch & tổng hợp giọng (`narration.py`), đối chiếu chất lượng (`narration_quality.py`), chuẩn hóa LLM (`asr_normalizer.py`), thuyết minh AI video không lời (`storyteller.py`). |
+| `profiles/` | Danh mục ngôn ngữ, giọng đọc (`languages.json`) và hồ sơ đọc tiếng Việt (`vi.json`). |
+| `scripts/` | Script chạy `dev` tự tải lại, đặt Chủ admin (`set-owner.mjs`), cài môi trường Python (`setup-media.ps1`) và chấm điểm bản xuất (`score-narration.py`). |
+| `docs/` | Tài liệu kỹ thuật của VidFlow Studio. |
 | `.data/` | Dữ liệu cục bộ, gồm `studio.sqlite`, `models/`, `uploads/`, `jobs/` và các tệp kết quả. |
-| `tests/` | Kiểm thử đọc phụ đề, thuật ngữ, số, giờ, điều kiện và lời còn nguyên tiếng nguồn. |
+| `tests/` | Bộ kiểm thử tự động cho cả Node.js (`.test.mjs`) và Python (`test_*.py`). |
 
 ## Công nghệ và thư viện
 
@@ -197,6 +196,6 @@ Máy chủ chỉ lắng nghe trên `127.0.0.1`. Ứng dụng dùng [faster-whisp
 
 ## Ảnh nền giao diện
 
-Ảnh `public/assets/studio-hero.webp` được tạo bằng công cụ ImageGen tích hợp. Mô tả đã dùng:
+Ảnh `client_user/assets/studio-hero.webp` được tạo bằng công cụ ImageGen tích hợp. Mô tả đã dùng:
 
 > Use case: product-mockup. Asset: widescreen background image for a dark violet video dubbing desktop dashboard hero, right half focal point. Premium realistic 3D dark studio editorial product shot: one floating translucent smoked-glass widescreen video player slab angled slightly in perspective, featuring a minimal embossed triangular play symbol, with small hints of metallic film strip and an elegant flowing violet audio waveform made of thin strands around it. Composition: play slab and purple glow in far right half, left 45% fully empty dark navy-violet negative space for text overlay. Moderate depth, dark shadow, fine film grain, subtle indigo bloom, cool lavender accents and a restrained magenta highlight. Sophisticated actual materials, clean understated visual, not flashy. Wide 3:1 crop-safe composition. Exact text: none. No titles, typography, letters, watermark, logos, people, interface labels or extra objects.

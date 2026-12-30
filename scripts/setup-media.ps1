@@ -11,5 +11,5 @@ if (-not (Test-Path -LiteralPath $workerPython)) {
 & $workerPython -m pip install --requirement requirements.txt
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-& $workerPython -X utf8 worker.py setup (Join-Path $projectDir '.data/models')
+& $workerPython -X utf8 worker/worker.py setup (Join-Path $projectDir '.data/models')
 exit $LASTEXITCODE

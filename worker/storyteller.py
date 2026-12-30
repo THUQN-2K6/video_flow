@@ -547,7 +547,7 @@ def prepare_voiceover_draft(work, options, duration, cuts, progress, project_roo
                 pick = jpgs[min(len(jpgs) - 1, round(idx * (len(jpgs) - 1) / max(1, len(slots) - 1)))]
                 frame_paths.append({"id": slot["id"], "start": slot["start"], "end": slot["end"], "path": pick})
 
-    load_env_file(Path(project_root or Path(__file__).parent) / ".env")
+    load_env_file(Path(project_root or Path(__file__).resolve().parent.parent) / ".env")
     config = resolve_config()
 
     progress("translating", 56, detectedLanguage=target)

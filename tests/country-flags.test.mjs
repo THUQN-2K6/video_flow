@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import express from 'express';
-import { createFlagHandler } from '../country-flags.mjs';
+import { createFlagHandler } from '../src/core/country-flags.mjs';
 
 test('FlagsAPI responses are shared and the bundled flag covers an outage', async (t) => {
   const calls = [];

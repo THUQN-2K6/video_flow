@@ -17,9 +17,23 @@ const statuses = {
   failed: 'Lỗi', cancelling: 'Đang hủy', cancelled: 'Đã hủy', deleting: 'Đang xóa',
 };
 const platforms = { upload: 'Tệp từ máy', youtube: 'YouTube', tiktok: 'TikTok', facebook: 'Facebook', web: 'Liên kết ngoài' };
+const milestoneScopeLabels = {
+  all: 'Mọi người dùng',
+  admin: 'Admin & Chủ admin (+ Email riêng)',
+  owner: 'Chỉ Chủ admin (+ Email riêng)',
+};
+const milestoneScopeChoices = [
+  ['all', 'Mọi người dùng (Người dùng thường, Admin & Chủ admin)'],
+  ['admin', 'Admin & Chủ admin (Người dùng thường cần mở riêng theo Email)'],
+  ['owner', 'Chỉ Chủ admin (Tài khoản khác cần mở riêng theo Email)'],
+];
 const actions = { set_owner: 'Thiết lập Chủ admin', grant_admin: 'Cấp quyền admin', revoke_admin: 'Thu hồi quyền admin',
   change_role: 'Đổi vai trò', create_user: 'Tạo tài khoản', edit_user: 'Sửa họ tên',
-  set_user_country: 'Đặt quốc gia tài khoản', lock_user: 'Khóa tài khoản',
+  set_user_country: 'Đặt quốc gia tài khoản', set_user_limits: 'Đặt hạn mức tài khoản',
+  update_role_limits: 'Cập nhật thời gian giữ tệp vai trò',
+  create_milestone: 'Thêm mốc thời lượng video', update_milestone: 'Cập nhật mốc thời lượng video',
+  delete_milestone: 'Xóa mốc thời lượng video', reset_milestones: 'Khôi phục 4 mốc mặc định',
+  lock_user: 'Khóa tài khoản',
   activate_user: 'Mở lại tài khoản', archive_user: 'Lưu trữ tài khoản', change_user_state: 'Đổi trạng thái tài khoản',
   revoke_sessions: 'Thu hồi phiên đăng nhập', edit_job: 'Sửa tiêu đề tác vụ', cancel_job: 'Hủy tác vụ',
   request_delete_job: 'Yêu cầu xóa tác vụ', delete_job: 'Xóa tác vụ và tệp', retry_job: 'Chạy lại tác vụ',
@@ -29,6 +43,7 @@ const headings = {
   overview: ['Tổng quan', 'Theo dõi người dùng, hàng đợi và hoạt động xử lý video.'],
   users: ['Người dùng', 'Tìm tài khoản theo họ tên, email hoặc quốc gia.'],
   user: ['Chi tiết người dùng', 'Xem thông tin tài khoản, quyền và số tác vụ.'],
+  limits: ['Hạn mức video ở Studio', 'Thêm, sửa, xóa, bật/tắt các mốc hiển thị trong ô “Thời lượng video” và “Tệp nguồn tối đa” của Studio.'],
   jobs: ['Tác vụ video', 'Kiểm tra trạng thái và tìm tác vụ theo người tạo hoặc ngày tạo.'],
   storage: ['Bộ nhớ', 'Theo dõi dung lượng máy chủ và quản lý các tệp video đã lưu.'],
   downloads: ['Lượt tải', 'Tệp đã tải từ Studio, kèm ngôn ngữ đầu ra và quốc gia ước tính theo IP lúc tải.'],
@@ -36,6 +51,7 @@ const headings = {
 };
 
 let admin;
+let cachedMilestones = [];
 let pendingPage = 0;
 let noticeTimer;
 let editor;
@@ -63,6 +79,53 @@ function stacked(primary, secondary) {
   node.append(element('strong', '', primary));
   if (secondary) node.append(element('span', 'admin-secondary', secondary));
   return node;
+}
+
+function retentionLabel(hours) {
+  if (!Number.isFinite(hours) || hours <= 0) return '—';
+  return hours >= 24 && hours % 24 === 0 ? `${hours / 24} ngày (${hours} giờ)` : `${hours} giờ`;
+}
+
+function megabytesLabel(megabytes) {
+  if (!Number.isFinite(megabytes)) return '—';
+  if (megabytes >= 1024 && megabytes % 1024 === 0) {
+    return `${megabytes / 1024} GiB (${number.format(megabytes)} MiB)`;
+  }
+  if (megabytes >= 1024 && megabytes % 256 === 0) {
+    const gib = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(megabytes / 1024);
+    return `${gib} GiB (${number.format(megabytes)} MiB)`;
+  }
+  return `${number.format(megabytes)} MiB`;
+}
+
+function shortMegabytesLabel(megabytes) {
+  if (megabytes >= 1024 && megabytes % 1024 === 0) return `${megabytes / 1024} GiB`;
+  if (megabytes >= 1024 && megabytes % 256 === 0) {
+    return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(megabytes / 1024)} GiB`;
+  }
+  return `${number.format(megabytes)} MiB`;
+}
+
+function minutesLabel(minutes) {
+  if (minutes === null || minutes === undefined) return 'Không giới hạn';
+  if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60} tiếng (${minutes} phút)`;
+  if (minutes > 60) return `${Math.floor(minutes / 60)} tiếng ${minutes % 60} phút (${minutes} phút)`;
+  return `${minutes} phút`;
+}
+
+function autoMilestoneLabel(unlimited, minutes) {
+  if (unlimited) return 'Không giới hạn thời lượng';
+  const n = Number(minutes);
+  if (!Number.isInteger(n) || n < 1) return 'Tối đa … phút';
+  if (n >= 60 && n % 60 === 0) return `Tối đa ${n / 60} tiếng`;
+  if (n > 60) return `Tối đa ${Math.floor(n / 60)} tiếng ${n % 60} phút`;
+  return `Tối đa ${n} phút`;
+}
+
+function effectiveModesSummary(user) {
+  const list = user.effectiveModes ?? [];
+  if (!list.length) return '—';
+  return list.map((item) => `${item.label} (${shortMegabytesLabel(item.megabytes)})`).join(' · ');
 }
 
 function countryLabel(code) {
@@ -208,9 +271,12 @@ function countryField() {
 }
 
 function renderFilters(page) {
-  if (!['users', 'jobs', 'audit', 'downloads'].includes(page)) return;
+  if (!['users', 'jobs', 'audit', 'downloads', 'limits'].includes(page)) return;
   const form = element('form', 'panel admin-filters');
   form.action = location.pathname;
+  if (page === 'limits') form.append(
+    formField('Tìm tài khoản đang có hạn mức riêng (họ tên hoặc email)', 'q', 'search'),
+  );
   if (page === 'users') form.append(
     formField('Họ tên hoặc email', 'q', 'search'),
     formField('Vai trò', 'role', '', [['', 'Tất cả vai trò'], ...Object.entries(roles)]),
@@ -231,7 +297,7 @@ function renderFilters(page) {
     countryField(),
     formField('Loại tệp', 'format', '', [['', 'Tất cả loại tệp'], ...Object.entries(formats)]),
   );
-  if (page !== 'users') form.append(formField('Từ ngày', 'from', 'date'), formField('Đến ngày', 'to', 'date'));
+  if (!['users', 'limits'].includes(page)) form.append(formField('Từ ngày', 'from', 'date'), formField('Đến ngày', 'to', 'date'));
   if (['jobs', 'downloads'].includes(page) && parameters.has('userId')) {
     const scope = element('input');
     scope.type = 'hidden';
@@ -240,7 +306,7 @@ function renderFilters(page) {
     form.append(scope);
   }
   const buttons = element('div', 'admin-filter-actions');
-  const submit = element('button', 'button button-primary', page === 'users' ? 'Tìm kiếm' : 'Áp dụng bộ lọc');
+  const submit = element('button', 'button button-primary', ['users', 'limits'].includes(page) ? 'Tìm kiếm' : 'Áp dụng bộ lọc');
   submit.type = 'submit';
   buttons.append(submit, link('Đặt lại', location.pathname, 'button button-outline'));
   form.append(buttons);
@@ -318,10 +384,17 @@ function renderUsers(data) {
     name.classList.add('admin-country');
     name.prepend(countryMark(user.country));
     const country = element('span', user.country ? '' : 'admin-unknown-country', countryLabel(user.country));
-    return [name, user.email, country, chip(roles[user.role], user.role),
+    const roleCell = element('div');
+    roleCell.append(chip(roles[user.role], user.role));
+    if (user.hasCustomLimits) {
+      const count = user.effectiveModes?.length ?? 0;
+      roleCell.append(element('span', 'admin-secondary',
+        `Riêng: ${count} mốc video · giữ tệp ${retentionLabel(user.effectiveRetentionHours)}`));
+    }
+    return [name, user.email, country, roleCell,
       chip(accountStates[user.state], user.state), date.format(user.createdAt)];
   });
-  return [listPanel(['Họ và tên', 'Email', 'Quốc gia', 'Vai trò', 'Trạng thái', 'Ngày tạo'],
+  return [listPanel(['Họ và tên', 'Email', 'Quốc gia', 'Vai trò & hạn mức', 'Trạng thái', 'Ngày tạo'],
     rows, 'Không tìm thấy người dùng phù hợp.', data.pagination)];
 }
 
@@ -377,21 +450,28 @@ function editorField(name, labelText, options) {
   return field;
 }
 
+function openEditor(config) {
+  editor = config;
+  $('admin-editor-title').textContent = config.title;
+  $('admin-editor-error').hidden = true;
+  const fields = $('admin-editor-fields');
+  if (config.render) {
+    fields.replaceChildren();
+    config.render(fields);
+  } else {
+    fields.replaceChildren(...config.fields.map((field) => editorField(...field)));
+  }
+  const toggle = fields.querySelector('.password-toggle');
+  if (toggle) setupPasswordVisibility(toggle);
+  refreshIcons();
+  $('admin-editor').showModal();
+  fields.querySelector('input, select')?.focus();
+}
+
 function editorButton(label, config, style = 'button-outline') {
   const button = element('button', `button ${style}`, label);
   button.type = 'button';
-  button.addEventListener('click', () => {
-    editor = config;
-    $('admin-editor-title').textContent = config.title ?? label;
-    $('admin-editor-error').hidden = true;
-    const fields = $('admin-editor-fields');
-    fields.replaceChildren(...config.fields.map((field) => editorField(...field)));
-    const toggle = fields.querySelector('.password-toggle');
-    if (toggle) setupPasswordVisibility(toggle);
-    refreshIcons();
-    $('admin-editor').showModal();
-    fields.querySelector('input, select').focus();
-  });
+  button.addEventListener('click', () => openEditor({ title: config.title ?? label, ...config }));
   return button;
 }
 
@@ -404,9 +484,16 @@ $('admin-editor').addEventListener('close', () => {
 $('admin-editor-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (editorBusy || !editor) return;
-  const { path, method, success } = editor;
+  const { path, method, success, collect } = editor;
   const error = $('admin-editor-error');
-  const data = Object.fromEntries(new FormData(event.currentTarget));
+  let data;
+  try {
+    data = collect ? collect(event.currentTarget) : Object.fromEntries(new FormData(event.currentTarget));
+  } catch (validationError) {
+    error.textContent = validationError.message;
+    error.hidden = false;
+    return;
+  }
   error.hidden = true;
   editorBusy = true;
   $('admin-editor-close').disabled = $('admin-editor-save').disabled = true;
@@ -426,7 +513,192 @@ $('admin-editor-form').addEventListener('submit', async (event) => {
   }
 });
 
-function renderUser({ user, counts, countryChoices }) {
+function milestoneEditorConfig(existing = null) {
+  const isEdit = Boolean(existing);
+  const initialUnlimited = isEdit ? existing.minutes === null : false;
+  const initialMinutes = isEdit && existing.minutes !== null ? existing.minutes : 60;
+  const useGib = isEdit
+    ? (existing.megabytes >= 1024 && existing.megabytes % 256 === 0)
+    : false;
+  const initialSizeValue = isEdit
+    ? (useGib ? Number((existing.megabytes / 1024).toFixed(2)) : existing.megabytes)
+    : 500;
+  const initialSizeUnit = isEdit ? (useGib ? 'GiB' : 'MiB') : 'MiB';
+
+  return {
+    title: isEdit ? `Sửa mốc · ${existing.label}` : 'Thêm mốc Thời lượng video mới',
+    path: isEdit ? `/admin/limits/milestones/${encodeURIComponent(existing.key)}` : '/admin/limits/milestones',
+    method: isEdit ? 'PATCH' : 'POST',
+    success: isEdit ? 'Đã cập nhật mốc thời lượng ở Studio.' : 'Đã thêm mốc thời lượng mới vào Studio.',
+    render(container) {
+      const typeField = editorField('unlimited', 'Giới hạn thời lượng', {
+        value: initialUnlimited ? '1' : '0',
+        choices: [
+          ['0', 'Giới hạn theo số phút / tiếng'],
+          ['1', 'Không giới hạn thời lượng'],
+        ],
+      });
+      const minutesField = editorField('minutes', 'Thời lượng video tối đa (phút)', {
+        type: 'number', min: 1, max: 1440, value: initialMinutes, required: !initialUnlimited,
+        placeholder: 'VD: 30, 60 (1 tiếng), 120 (2 tiếng)…',
+      });
+      const minutesHint = element('small', 'admin-editor-hint', '');
+      minutesField.append(minutesHint);
+
+      const sizeRow = element('div', 'admin-editor-row');
+      const sizeValField = editorField('sizeValue', 'Tệp nguồn tối đa', {
+        type: 'number', min: 0.05, max: 16384, step: 'any', value: initialSizeValue,
+      });
+      const sizeUnitField = editorField('sizeUnit', 'Đơn vị', {
+        value: initialSizeUnit,
+        choices: [['MiB', 'MiB (MB)'], ['GiB', 'GiB (GB)']],
+      });
+      sizeRow.append(sizeValField, sizeUnitField);
+
+      const labelField = editorField('label', 'Tên hiển thị trong ô “Thời lượng video” ở Studio', {
+        value: isEdit ? existing.label : '',
+        maxLength: 64, required: false,
+      });
+      const labelHint = element('small', 'admin-editor-hint', 'Để trống hệ thống sẽ tự đặt tên theo số phút bạn nhập.');
+      labelField.append(labelHint);
+
+      const scopeField = editorField('scope', 'Ai được thấy mốc này ở Studio', {
+        value: isEdit ? existing.scope : 'all',
+        choices: milestoneScopeChoices,
+      });
+
+      const metaRow = element('div', 'admin-editor-row');
+      const enabledField = editorField('enabled', 'Trạng thái hiển thị', {
+        value: (isEdit ? existing.enabled : true) ? '1' : '0',
+        choices: [['1', 'Đang bật (hiện ở Studio)'], ['0', 'Đang tắt (tạm ẩn)']],
+      });
+      const computedNextOrder = cachedMilestones.length
+        ? Math.max(...cachedMilestones.map((m) => m.sortOrder)) + 1 : 1;
+      const orderField = editorField('sortOrder', 'Thứ tự dòng', {
+        type: 'number', min: 1, max: 999, value: isEdit ? existing.sortOrder : computedNextOrder,
+      });
+      metaRow.append(enabledField, orderField);
+
+      const selectUnlimited = typeField.querySelector('select');
+      const inputMinutes = minutesField.querySelector('input');
+      const inputLabel = labelField.querySelector('input');
+
+      function syncMinutesUi() {
+        const unlim = selectUnlimited.value === '1';
+        minutesField.hidden = unlim;
+        inputMinutes.disabled = unlim;
+        inputMinutes.required = !unlim;
+        const autoName = autoMilestoneLabel(unlim, inputMinutes.value);
+        inputLabel.placeholder = `Tự động: ${autoName}`;
+        if (!unlim) {
+          const val = Number(inputMinutes.value);
+          minutesHint.textContent = Number.isInteger(val) && val > 0
+            ? `Quy đổi: ${minutesLabel(val)}`
+            : 'Nhập từ 1 đến 1440 phút (24 tiếng).';
+        }
+      }
+
+      selectUnlimited.addEventListener('change', syncMinutesUi);
+      inputMinutes.addEventListener('input', syncMinutesUi);
+      syncMinutesUi();
+
+      container.append(typeField, minutesField, sizeRow, labelField, scopeField, metaRow);
+    },
+    collect(form) {
+      const formData = new FormData(form);
+      const unlimited = formData.get('unlimited') === '1';
+      return {
+        unlimited,
+        minutes: unlimited ? null : formData.get('minutes'),
+        sizeValue: formData.get('sizeValue'),
+        sizeUnit: formData.get('sizeUnit'),
+        label: formData.get('label'),
+        scope: formData.get('scope'),
+        enabled: formData.get('enabled') === '1',
+        sortOrder: formData.get('sortOrder'),
+      };
+    },
+  };
+}
+
+function userLimitsEditorConfig({ user = null, milestones = cachedMilestones }) {
+  const byEmail = !user;
+  const initialAccess = !user || user.modesOverride === null ? 'role'
+    : user.modesOverride === '*' ? 'all' : 'custom';
+  const preselected = new Set(
+    Array.isArray(user?.modesOverride) ? user.modesOverride
+      : (user?.effectiveModes ?? milestones.filter((m) => m.enabled && m.forUser)).map((m) => m.key),
+  );
+
+  return {
+    title: byEmail ? 'Mở riêng mốc thời lượng theo Email' : `Hạn mức video · ${user.email}`,
+    path: byEmail ? '/admin/limits/email' : `/admin/users/${encodeURIComponent(user.id)}/limits`,
+    method: byEmail ? 'POST' : 'PATCH',
+    success: byEmail ? 'Đã cập nhật hạn mức riêng cho email.' : `Đã cập nhật hạn mức của ${user.email}.`,
+    render(container) {
+      if (byEmail) {
+        container.append(editorField('email', 'Email tài khoản đã đăng ký', {
+          type: 'email', maxLength: 254, autocomplete: 'off', placeholder: 'nguoidung@gmail.com',
+        }));
+      }
+      const modeSelectField = editorField('accessMode', 'Các mốc “Thời lượng video” hiển thị ở Studio', {
+        value: initialAccess,
+        choices: [
+          ['role', 'Theo cấu hình chung của vai trò'],
+          ['all', 'Mở tất cả các mốc đang bật'],
+          ['custom', 'Tích chọn từng mốc cụ thể…'],
+        ],
+      });
+      const checksWrap = element('div', 'admin-editor-field');
+      checksWrap.append(element('label', '', 'Tích các mốc cho phép hiển thị ở Studio'));
+      const listBox = element('div', 'admin-milestone-checks');
+      for (const item of milestones) {
+        const row = element('label', 'admin-milestone-check');
+        const box = element('input');
+        box.type = 'checkbox';
+        box.name = 'milestoneKey';
+        box.value = item.key;
+        box.checked = preselected.has(item.key);
+        const text = element('span', '',
+          `${item.label} · Tối đa ${shortMegabytesLabel(item.megabytes)}${item.enabled ? '' : ' (đang tắt toàn app)'}`);
+        row.append(box, text);
+        listBox.append(row);
+      }
+      checksWrap.append(listBox);
+
+      const selectAccess = modeSelectField.querySelector('select');
+      const syncAccessUi = () => { checksWrap.hidden = selectAccess.value !== 'custom'; };
+      selectAccess.addEventListener('change', syncAccessUi);
+      syncAccessUi();
+
+      const retentionField = editorField('retentionHours', 'Thời gian giữ tệp tải về riêng — số giờ (1–720)', {
+        type: 'number', min: 1, max: 720, required: false,
+        value: user?.retentionHoursOverride ?? '',
+        placeholder: 'Để trống = theo mặc định của vai trò',
+      });
+
+      container.append(modeSelectField, checksWrap, retentionField);
+    },
+    collect(form) {
+      const formData = new FormData(form);
+      const accessMode = formData.get('accessMode');
+      const modes = accessMode === 'custom' ? formData.getAll('milestoneKey') : undefined;
+      if (accessMode === 'custom' && !modes.length) {
+        throw new Error('Hãy tích chọn ít nhất 1 mốc thời lượng.');
+      }
+      const payload = {
+        accessMode,
+        modes,
+        retentionHours: formData.get('retentionHours'),
+      };
+      if (byEmail) payload.email = formData.get('email');
+      return payload;
+    },
+  };
+}
+
+function renderUser({ user, milestones, counts, countryChoices }) {
+  if (Array.isArray(milestones)) cachedMilestones = milestones;
   const panel = element('section', 'panel admin-user-card');
   if (user.id === admin.id) $('admin-signed-in').textContent = `${user.name} · ${roles[user.role]}`;
   const details = element('dl');
@@ -435,11 +707,22 @@ function renderUser({ user, counts, countryChoices }) {
   country.append(countryBadge(user.country));
   if (user.countryOverride) country.append(element('span', 'admin-secondary', 'Đặt thủ công'));
   else if (user.countrySeenAt) country.append(element('span', 'admin-secondary', `Theo IP · ${date.format(user.countrySeenAt)}`));
+  const durationInfo = stacked(
+    effectiveModesSummary(user),
+    user.modesOverride === '*' ? 'Mở riêng tất cả các mốc đang bật'
+      : user.modesOverride ? 'Tích mở riêng cho tài khoản này' : 'Theo cấu hình chung của vai trò',
+  );
+  const retentionInfo = stacked(
+    retentionLabel(user.effectiveRetentionHours),
+    user.retentionHoursOverride ? 'Đặt riêng cho tài khoản này' : 'Theo mặc định của vai trò',
+  );
   for (const [label, value] of [
     ['Email', user.email], ['Vai trò', chip(roles[user.role], user.role)],
     ['Trạng thái', chip(accountStates[user.state], user.state)], ['Ngày tạo', date.format(user.createdAt)],
     ['Quốc gia', country],
     ['Tổng tác vụ', number.format(jobCount)],
+    ['Các mốc Thời lượng video ở Studio', durationInfo],
+    ['Thời gian giữ tệp tải về', retentionInfo],
   ]) {
     const pair = element('div');
     const detail = element('dd');
@@ -465,6 +748,8 @@ function renderUser({ user, counts, countryChoices }) {
       fields: [['country', 'Quốc gia', { value: user.countryOverride ?? '',
         choices: [['', 'Tự động theo IP'], ...options] }]],
     }));
+    buttons.append(editorButton('Chỉnh hạn mức video',
+      userLimitsEditorConfig({ user, milestones: milestones ?? cachedMilestones })));
   }
   if (admin.role === 'owner' && user.role !== 'owner' && (user.state === 'active' || user.role === 'admin')) {
     const role = user.role === 'admin' ? 'user' : 'admin';
@@ -632,8 +917,148 @@ function renderStorageFolders({ path, entries, pagination }) {
     rows, 'Thư mục này chưa có tệp media hoặc thư mục con có thể xem.', pagination)];
 }
 
+function quickToggleMilestoneButton(item) {
+  const button = element('button', 'button button-outline', item.enabled ? 'Tắt' : 'Bật');
+  button.type = 'button';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await api(`/admin/limits/milestones/${encodeURIComponent(item.key)}`, json('PATCH', { enabled: !item.enabled }));
+      notice(item.enabled ? `Đã tạm ẩn mốc “${item.label}” khỏi Studio.` : `Đã bật hiển thị mốc “${item.label}” ở Studio.`);
+      await loadPage();
+    } catch (error) {
+      if (error.status === 401) location.replace('/');
+      else notice(error.message);
+    } finally { button.disabled = false; }
+  });
+  return button;
+}
+
+function renderLimits(data) {
+  cachedMilestones = data.milestones ?? [];
+  const isOwner = admin.role === 'owner';
+
+  const milestonesPanel = element('section', 'panel');
+  const milestonesHeading = element('header', 'admin-section-heading');
+  milestonesHeading.append(element('h2', '', 'Các mốc trong ô “Thời lượng video” & “Tệp nguồn tối đa” ở Studio'));
+  if (isOwner) {
+    const headerActions = element('div', 'admin-inline-actions');
+    headerActions.append(
+      editorButton('+ Thêm mốc mới', milestoneEditorConfig(null), 'button-primary'),
+      actionButton('Khôi phục 4 mốc mặc định',
+        'Đặt lại danh sách về 4 mốc chuẩn (30 phút · 300 MiB, 1 tiếng · 1 GiB, 2 tiếng · 4 GiB, Không giới hạn · 4 GiB)?',
+        () => api('/admin/limits/milestones/reset', { method: 'POST' }),
+        'Đã khôi phục 4 mốc thời lượng mặc định.'),
+    );
+    milestonesHeading.append(headerActions);
+  }
+  const milestonesNote = element('p', 'admin-limits-note',
+    'Mỗi dòng dưới đây tương ứng trực tiếp với một lựa chọn trong ô “Thời lượng video” và thông số “Tệp nguồn tối đa” ở màn hình chính của Studio. Khi bạn thêm, sửa, bật/tắt hoặc xóa tại đây, Studio tự động cập nhật ngay.');
+
+  const milestoneColumns = ['Thứ tự', 'Tên hiển thị ở Studio', 'Thời lượng tối đa', 'Tệp nguồn tối đa', 'Đối tượng hiển thị', 'Trạng thái'];
+  if (isOwner) milestoneColumns.push('Thao tác');
+  const milestoneRows = cachedMilestones.map((item) => {
+    const cells = [
+      String(item.sortOrder),
+      element('strong', '', item.label),
+      minutesLabel(item.minutes),
+      megabytesLabel(item.megabytes),
+      milestoneScopeLabels[item.scope] ?? item.scope,
+      chip(item.enabled ? 'Đang bật' : 'Đang tắt', item.enabled ? 'active' : 'inactive'),
+    ];
+    if (isOwner) {
+      const controls = element('div', 'admin-inline-actions');
+      controls.append(
+        editorButton('Sửa', milestoneEditorConfig(item)),
+        quickToggleMilestoneButton(item),
+        actionButton('Xóa', `Xóa mốc “${item.label}” khỏi danh sách Thời lượng video của Studio?`,
+          () => api(`/admin/limits/milestones/${encodeURIComponent(item.key)}`, { method: 'DELETE' }),
+          `Đã xóa mốc “${item.label}”.`, 'button-danger'),
+      );
+      cells.push(controls);
+    }
+    return cells;
+  });
+  milestonesPanel.append(milestonesHeading, milestonesNote,
+    table(milestoneColumns, milestoneRows, 'Chưa có mốc thời lượng nào.'));
+
+  const rolePanel = element('section', 'panel');
+  const roleHeading = element('header', 'admin-section-heading');
+  roleHeading.append(element('h2', '', 'Thời gian giữ tệp kết quả tải về theo vai trò'));
+  const roleNote = element('p', 'admin-limits-note',
+    'Số giờ lưu trữ video MP4/SRT trên máy chủ sau khi xuất xong cho từng nhóm tài khoản (tự động tính lại cho cả các video còn hạn).');
+  const roleColumns = ['Vai trò', 'Thời gian giữ tệp tải về', 'Mặc định gốc'];
+  if (isOwner) roleColumns.push('Thao tác');
+  const roleRows = data.roles.map((entry) => {
+    const cells = [
+      chip(roles[entry.role], entry.role),
+      retentionLabel(entry.retentionHours),
+      retentionLabel(entry.defaultRetentionHours),
+    ];
+    if (isOwner) {
+      cells.push(editorButton('Sửa thời gian giữ tệp', {
+        title: `Thời gian giữ tệp · ${roles[entry.role]}`,
+        path: `/admin/limits/roles/${encodeURIComponent(entry.role)}`,
+        method: 'PATCH',
+        success: `Đã cập nhật thời gian giữ tệp cho ${roles[entry.role]}.`,
+        fields: [
+          ['retentionHours', 'Thời gian giữ tệp tải về — số giờ (1–720)', {
+            type: 'number', min: 1, max: 720, value: entry.retentionHours,
+          }],
+        ],
+      }));
+    }
+    return cells;
+  });
+  rolePanel.append(roleHeading, roleNote, table(roleColumns, roleRows, 'Chưa có cấu hình vai trò.'));
+
+  const overridePanel = element('section', 'panel');
+  const overrideHeading = element('header', 'admin-section-heading');
+  overrideHeading.append(element('h2', '', 'Tài khoản / Email được mở riêng mốc thời lượng'));
+  if (isOwner) {
+    overrideHeading.append(editorButton('+ Mở riêng theo Email',
+      userLimitsEditorConfig({ user: null, milestones: cachedMilestones }), 'button-outline'));
+  }
+  const overrideNote = element('p', 'admin-limits-note',
+    'Cho phép mở riêng các mốc Thời lượng video cụ thể (hoặc mở toàn bộ mốc) và đặt thời gian giữ tệp tải về riêng cho từng email mà không cần cấp quyền Admin.');
+  const overrideColumns = ['Tài khoản', 'Vai trò', 'Các mốc hiển thị ở Studio', 'Thời gian giữ tệp tải về'];
+  if (isOwner) overrideColumns.push('Thao tác');
+  const overrideRows = data.overrides.map((user) => {
+    const account = element('div');
+    account.append(accountLink(user.id, user.name, currentPath), element('span', 'admin-secondary', user.email));
+    const cells = [
+      account,
+      chip(roles[user.role], user.role),
+      stacked(effectiveModesSummary(user),
+        user.modesOverride === '*' ? 'Mở tất cả mốc đang bật'
+          : user.modesOverride ? 'Tích chọn riêng' : 'Theo cấu hình vai trò'),
+      stacked(retentionLabel(user.effectiveRetentionHours),
+        user.retentionHoursOverride ? 'Đặt riêng' : 'Theo mặc định vai trò'),
+    ];
+    if (isOwner) {
+      const controls = element('div', 'admin-inline-actions');
+      const userPath = `/admin/users/${encodeURIComponent(user.id)}/limits`;
+      controls.append(
+        editorButton('Sửa', userLimitsEditorConfig({ user, milestones: cachedMilestones })),
+        actionButton('Về mặc định', `Gỡ cấu hình riêng của ${user.email} và quay về cấu hình chung?`,
+          () => api(userPath, json('PATCH', { accessMode: 'role', retentionHours: '' })),
+          `Đã đưa ${user.email} về cấu hình chung.`),
+      );
+      cells.push(controls);
+    }
+    return cells;
+  });
+  overridePanel.append(overrideHeading, overrideNote,
+    table(overrideColumns, overrideRows, 'Chưa có email nào đặt cấu hình riêng. Bấm “+ Mở riêng theo Email” để thêm.'));
+  if (data.pagination) overridePanel.append(pagination(data.pagination));
+
+  const wrapper = element('div', 'admin-limits-stack');
+  wrapper.append(milestonesPanel, rolePanel, overridePanel);
+  return [wrapper];
+}
+
 function renderAudit(data) {
-  const targets = { user: 'Tài khoản', job: 'Tác vụ', storage: 'Tệp lưu trữ' };
+  const targets = { user: 'Tài khoản', job: 'Tác vụ', storage: 'Tệp lưu trữ', policy: 'Chính sách vai trò', milestone: 'Mốc thời lượng' };
   const rows = data.entries.map((entry) => [date.format(entry.createdAt), entry.actor ?? 'Lệnh nội bộ',
     actions[entry.action] ?? entry.action, stacked(targets[entry.targetType] ?? entry.targetType, entry.targetId),
     chip(entry.outcome === 'success' ? 'Thành công' : `Thất bại · ${entry.statusCode}`, entry.outcome)]);
@@ -662,7 +1087,8 @@ function renderDownloads(data) {
 function apiQuery(page, paginate = true) {
   const query = new URLSearchParams();
   const filters = {
-    users: ['q', 'role', 'state', 'country'], jobs: ['status', 'creator', 'userId'], audit: ['q', 'action', 'outcome'],
+    users: ['q', 'role', 'state', 'country'], limits: ['q'], jobs: ['status', 'creator', 'userId'],
+    audit: ['q', 'action', 'outcome'],
     downloads: ['q', 'country', 'format', 'userId'],
     storage: [], storageFolders: ['path'],
   }[page];
@@ -687,6 +1113,7 @@ const readers = {
   overview: () => ['/admin', renderOverview],
   users: () => [`/admin/users${apiQuery('users')}`, renderUsers],
   user: () => [location.pathname, renderUser],
+  limits: () => [`/admin/limits${apiQuery('limits')}`, renderLimits],
   jobs: () => [`/admin/jobs${apiQuery('jobs')}`, renderJobs],
   storage: () => parameters.get('view') === 'folders'
     ? [`/admin/storage/browse${apiQuery('storageFolders')}`, renderStorageFolders]
@@ -765,6 +1192,11 @@ async function init() {
           ['password', 'Mật khẩu ban đầu', { type: 'password', minLength: 8, maxLength: 128, autocomplete: 'new-password' }],
         ],
       }, 'button-primary'));
+    }
+    if (page === 'limits' && user.role === 'owner') {
+      $('admin-heading-actions').prepend(
+        editorButton('+ Thêm mốc thời lượng', milestoneEditorConfig(null), 'button-primary'),
+      );
     }
     document.querySelector(`[data-admin-nav="${page === 'user' ? 'users' : page}"]`).setAttribute('aria-current', 'page');
     renderFilters(page);

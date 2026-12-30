@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { isCountryCode } from './admin-activity.mjs';
+import { isCountryCode } from '../admin/admin-activity.mjs';
 
 export const flagDirectory = resolve('node_modules/country-flag-icons/3x2');
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');

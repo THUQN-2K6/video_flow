@@ -1,8 +1,8 @@
 import { lstat, readdir, statfs, unlink } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, sep } from 'node:path';
 import { recordAdminAudit } from './admin-audit.mjs';
-import { filesExpired } from './job-retention.mjs';
-import { data, downloadFiles, jobDirectory, jobsDirectory, mediaRoot, modelDirectory } from './media.mjs';
+import { filesExpired } from '../media/job-retention.mjs';
+import { data, downloadFiles, jobDirectory, jobsDirectory, mediaRoot, modelDirectory } from '../media/media.mjs';
 
 const jobId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const jobOutputs = new Set(['vietnamese.mp4', ...Object.values(downloadFiles), 'vietnamese.srt', 'vietnamese.vtt', 'trace.json']);
